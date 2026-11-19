@@ -4,9 +4,9 @@
  */
 import type { SceneCamera } from './scene/sceneCamera';
 import type { DiceSelection } from '@atlas-vtt/shared/rules';
-import type { PlayerDrawing, PlayerFogOp, PlayerSceneBody, ScenePatchBody, ScenePoint } from './scene/sceneTypes';
+import type { PlayerDrawing, PlayerFogOp, PlayerNativeLighting, PlayerSceneBody, ScenePatchBody, ScenePoint } from './scene/sceneTypes';
 import {
-  isDrawingRecords, isFogRecords, isLastSeq, isPlayerSceneBody, isSceneCamera, isSceneCount, isSceneId, isSceneLook, isScenePatchBody, isSceneSeq, isSceneState,
+  isDrawingRecords, isFogRecords, isLastSeq, isPlayerNativeLighting, isPlayerSceneBody, isSceneCamera, isSceneCount, isSceneId, isSceneLook, isScenePatchBody, isSceneSeq, isSceneState,
 } from './scene/sceneValidation';
 import type { BoardCamera, BoardExtras } from './scene/boardTypes';
 import { isBoardCamera, isBoardExtras, isBoardPart } from './scene/boardValidation';
@@ -96,6 +96,13 @@ export type ControlMessage =
     v: 1; type: 'scene-patch'; seq: number;
     set: ScenePatchBody['set']; upsert: ScenePatchBody['upsert']; remove: ScenePatchBody['remove'];
   }
+  /**
+   * GM to players: the scene's raw lighting inputs, for an Obsidian player that lights the scene itself
+   * with Atlas's own engine (`PlayerNativeLighting`), or null when the scene shows unlit. Unsequenced, like
+   * `scene-state`: a player that does not know the type ignores it without a hole in its `seq` run, and it
+   * is scoped by `sceneId`. The web page has no lighting engine and never reads it.
+   */
+  | { v: 1; type: 'scene-lighting'; sceneId: string; lighting: PlayerNativeLighting | null }
   | { v: 1; type: 'scene-clear'; seq: number }
   | { v: 1; type: 'scene-resync'; seq: number }
   | ({ v: 1; type: 'scene-camera' } & SceneCamera)
@@ -204,6 +211,9 @@ const VALIDATORS: Record<ControlMessage['type'], (m: Fields) => boolean> = {
   'scene-fog': (m) => isSceneSeq(m.seq) && isSceneCount(m.part) && isFogRecords(m.records),
   'scene-drawings': (m) => isSceneSeq(m.seq) && isSceneCount(m.part) && isDrawingRecords(m.records),
   'scene-patch': (m) => isSceneSeq(m.seq) && isScenePatchBody(m),
+  // The lighting rides verbatim Atlas records from the GM's own build: checked shallowly here, and
+  // deeply (frozen, capped, fail closed) by the remote view that consumes them.
+  'scene-lighting': (m) => isSceneId(m.sceneId) && (m.lighting === null || isPlayerNativeLighting(m.lighting)),
   'scene-clear': (m) => isSceneSeq(m.seq),
   'scene-resync': (m) => isLastSeq(m.seq),
   'scene-camera': (m) => isSceneCamera(m),

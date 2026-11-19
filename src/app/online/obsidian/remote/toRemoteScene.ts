@@ -13,7 +13,8 @@ import type {
 import { namedSidesOf } from '../../scene/initiativeSides';
 import { sameValue, setOwn } from '../../scene/sceneDiff';
 import { withMeasurementDefaults } from '../../scene/sceneLimits';
-import type { PlayerMeasurement, PlayerScene, ScenePoint } from '../../scene/sceneTypes';
+import { DARKNESS_FOG_ID } from '../../scene/darknessFog';
+import type { PlayerMeasurement, PlayerNativeLighting, PlayerScene, ScenePoint } from '../../scene/sceneTypes';
 import type { RemoteImages } from '../onlineJoinTypes';
 import { atlasInitiative, atlasInitiativeRules, atlasWidgets } from '../convertPanels';
 import { atlasInitiativeHealth, atlasResourceDefinitions } from '../convertResources';
@@ -113,9 +114,10 @@ export class RemoteSceneMemo {
   private readonly grid = new Kept<GridState>();
   private readonly widgets = new Kept<RemoteSceneInput['widgets']>();
   private readonly initiative = new Kept<InitiativeState>();
+  private readonly lighting = new Kept<NonNullable<RemoteSceneInput['lighting']>>();
 
-  /** The scene for `RemoteView.setScene`; `positionOf` holds tokens where this view shows them. */
-  input(scene: PlayerScene, images: RemoteImages, positionOf: PositionOf = () => null): RemoteSceneInput {
+  /** The scene for `RemoteView.setScene`; `positionOf` holds tokens where this view shows them. `lighting` (a lit scene's raw inputs) lights the view itself, and the GM's darkness fog then stops riding its fog. */
+  input(scene: PlayerScene, images: RemoteImages, positionOf: PositionOf = () => null, lighting: PlayerNativeLighting | null = null): RemoteSceneInput {
     const tokenImages: Record<string, string | null> = {};
     for (const [id, token] of Object.entries(scene.tokens)) setOwn(tokenImages, id, images.token(token.image));
     const urlOf = (id: string): string => tokenImages[id] ?? '';
@@ -128,12 +130,16 @@ export class RemoteSceneMemo {
     const tokens = this.tokens.build(scene.tokens, keyOf, (id, token) => atlasToken(id, token, urlOf(id), positionOf(id), named.get(id)));
     // An entry's avatar is its token's art.
     const avatars = (scene.initiative?.entries ?? []).map((entry) => urlOf(entry.tokenId)).join('|');
+    // The GM's darkness reaches players as one fog operation of its own; a view that lights itself
+    // draws the lighting from the raw inputs instead, so that operation stops riding its fog.
+    const lit = lighting?.settings.enabled === true;
+    const fog = lit ? withoutDarknessFog(scene.fog) : scene.fog;
     return {
       background: { url: images.background(scene.map.asset), width: scene.map.width, height: scene.map.height },
       grid: this.grid.of([scene.grid, scene.map, scene.measurement], '', () => atlasGrid(scene)),
       objects: {
         tokens,
-        fog: this.fog.build(scene.fog, () => '', atlasFog),
+        fog: this.fog.build(fog, () => '', atlasFog),
         texts: this.texts.build(scene.texts, () => '', atlasText),
         drawings: this.drawings.build(scene.drawings, () => '', atlasDrawing),
       },
@@ -143,6 +149,26 @@ export class RemoteSceneMemo {
         return { settings: widgetSettings, values: widgetValues };
       }),
       initiative: this.initiative.of([scene.initiative], avatars, () => atlasInitiative(scene.initiative, tokens).initiative),
+      ...(lighting && { lighting: this.lighting.of([lighting], scene.sceneId, () => nativeLightingOf(lighting)) }),
     };
   }
+}
+
+/** The scene's fog without the synthetic darkness operation (`atlas-lighting-darkness`). */
+function withoutDarknessFog(fog: PlayerScene['fog']): PlayerScene['fog'] {
+  if (!Object.hasOwn(fog, DARKNESS_FOG_ID)) return fog;
+  const rest: Record<string, PlayerScene['fog'][string]> = {};
+  for (const [id, operation] of Object.entries(fog)) if (id !== DARKNESS_FOG_ID) setOwn(rest, id, operation);
+  return rest;
+}
+
+/** The lighting inputs as Atlas's remote view takes them, verbatim. */
+function nativeLightingOf(lighting: PlayerNativeLighting): NonNullable<RemoteSceneInput['lighting']> {
+  return {
+    settings: lighting.settings,
+    walls: lighting.walls,
+    lights: lighting.lights,
+    ...(lighting.zones !== undefined && lighting.zones !== null ? { zones: lighting.zones } : {}),
+    exploredPng: lighting.explored ?? null,
+  };
 }

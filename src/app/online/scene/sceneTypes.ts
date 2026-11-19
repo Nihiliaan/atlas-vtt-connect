@@ -1,8 +1,10 @@
 /**
  * What online players receive of the presented scene. Shared with the web
- * player page, so this file imports nothing. Every field is `T | null`, never
- * optional: JSON drops `undefined`, and both sides compare by value.
+ * player page, so this file imports nothing at run time. Every field is
+ * `T | null`, never optional: JSON drops `undefined`, and both sides compare
+ * by value.
  */
+import type { LightEmission, LightSource, LightZone, SceneLighting, TokenVision, WallSegment } from '@atlas-vtt/api-types';
 export interface ScenePoint {
   x: number;
   y: number;
@@ -185,6 +187,13 @@ export interface PlayerToken {
   instance?: number;
   /** The map's ring size setting, which scales the ring and what sits on it; sent only when it is not 1. */
   ringScale?: number;
+  /**
+   * The token's own vision, verbatim: a player that lights the scene itself reads it for the sight of its
+   * controlled tokens (`RemoteLightingInput`); every other player ignores it. Absent where the token has none.
+   */
+  vision?: TokenVision | null;
+  /** The light the token carries, verbatim, for the same players; absent where it carries none. */
+  light?: LightEmission | null;
   /** The 3D mini standing on the token; sent only for a token that has one. An older player ignores it. */
   mini?: PlayerMini;
 }
@@ -387,6 +396,24 @@ export interface PlayerPin {
 
 /** A snapshot's scene: everything but the fog and the drawings, which follow in parts. */
 export type PlayerSceneBody = Omit<PlayerScene, 'fog' | 'drawings'>;
+
+/**
+ * The scene's raw lighting inputs, for an Obsidian player that lights the scene itself with Atlas's
+ * own engine (its remote view), as Atlas Online ships its `lighting` and `sight` inputs to a player
+ * page. Verbatim Atlas records; the GM's secrets ride along by choice of the table (the sight the
+ * player renders is still only their own controlled tokens'). An older player that does not know the
+ * `scene-lighting` message ignores it and keeps the darkness fog.
+ */
+export interface PlayerNativeLighting {
+  /** The GM's lighting settings, verbatim (`SceneLighting`); `enabled` lights the player's scene. */
+  settings: SceneLighting;
+  walls: Record<string, WallSegment>;
+  lights: Record<string, LightSource>;
+  /** The ambient light zones; left out where the scene has none. */
+  zones?: Record<string, LightZone>;
+  /** The viewed level's saved explored memory (a PNG data URL, coverage in the alpha channel); the player records further exploration locally. */
+  explored?: string | null;
+}
 
 /** Fields diffed per record, by id. */
 export const SCENE_RECORD_KEYS = ['tokens', 'fog', 'texts', 'drawings'] as const;

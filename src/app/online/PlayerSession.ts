@@ -8,7 +8,7 @@ import { decodeControl, encodeControl, type DeviceProof, type PresencePlayer, ty
 import { PlayerSceneInbox } from './playerSessionScene';
 import type { BoardCamera, BoardExtras } from './scene/boardTypes';
 import type { SceneCamera } from './scene/sceneCamera';
-import type { PlayerScene, ScenePoint } from './scene/sceneTypes';
+import type { PlayerNativeLighting, PlayerScene, ScenePoint } from './scene/sceneTypes';
 import type { DiceLogEntry, OfferedDiceRules, PhysicalRoll, PlayerLaser } from './tools/toolMessages';
 import type { AdvantageSide, SheetRollRef, TokenSheet } from './tools/sheets';
 import type { PinNoteAnswer } from './tools/pinNotes';
@@ -65,6 +65,8 @@ export interface PlayerSessionOptions {
   onChange(state: PlayerSessionState): void;
   /** The presented scene changed: a snapshot or patch applied, or null when the GM shows none. */
   onScene?(scene: PlayerScene | null): void;
+  /** The scene's raw lighting inputs arrived (`scene-lighting`), or null (the scene shows unlit); scoped to the scene it names. */
+  onLighting?(lighting: PlayerNativeLighting | null, sceneId: string): void;
   /** The GM's latest camera, whatever its scene: the map view uses it once that scene is shown. */
   onCamera?(camera: SceneCamera): void;
   /** The tokens this player may move: the GM's latest `token-control` list; empty once the session is over. */
@@ -131,6 +133,7 @@ export class PlayerSession {
     this.inbox = new PlayerSceneInbox({
       sendResync: (seq) => this.link?.send('control', encodeControl({ v: 1, type: 'scene-resync', seq })),
       onScene: (scene) => this.options.onScene?.(scene),
+      onLighting: (lighting, sceneId) => this.options.onLighting?.(lighting, sceneId),
       onCamera: (camera) => this.options.onCamera?.(camera),
       onPaused: (paused) => this.options.onSceneState?.(paused),
       onDiceLook: (look) => this.options.onDiceLook?.(look),

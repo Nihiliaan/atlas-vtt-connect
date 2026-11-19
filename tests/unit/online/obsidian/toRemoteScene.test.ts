@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteImages } from '../../../../src/app/online/obsidian/onlineJoinTypes';
 import { RemoteSceneMemo, remotePlayerState } from '../../../../src/app/online/obsidian/remote/toRemoteScene';
-import type { PlayerScene } from '../../../../src/app/online/scene/sceneTypes';
+import type { PlayerNativeLighting, PlayerScene } from '../../../../src/app/online/scene/sceneTypes';
 import { NEUTRAL_BADGE_COLOR } from '../../../../src/app/online/view/layers/tokenUiDrawing';
 import { fogRect, playerScene, playerToken } from '../sceneFixtures';
 
@@ -10,7 +10,14 @@ const images: RemoteImages = {
   token: (id) => (id ? `blob:token/${id}` : null),
 };
 const noImages: RemoteImages = { background: () => null, token: () => null };
-const input = (scene: PlayerScene, given: RemoteImages = images) => new RemoteSceneMemo().input(scene, given);
+const input = (scene: PlayerScene, given: RemoteImages = images, lighting: PlayerNativeLighting | null = null) =>
+  new RemoteSceneMemo().input(scene, given, undefined, lighting);
+const LIGHTING = (): PlayerNativeLighting => ({
+  settings: { enabled: true, ambient: 0.2 },
+  walls: { w1: { id: 'w1', kind: 'wall', type: 'solid', p1: { x: 0, y: 0 }, p2: { x: 70, y: 0 } } },
+  lights: { l1: { id: 'l1', kind: 'light', x: 100, y: 100, emission: { bright: 20, dim: 40, color: '#ffcc88', intensity: 1, animation: 'none' } } },
+  explored: 'data:image/png;base64,AAAA',
+});
 
 describe('toRemoteScene', () => {
   it('shows the map and token art by object URL, one URL per use', () => {
@@ -215,5 +222,25 @@ describe('toRemoteScene', () => {
     expect(art.objects.tokens.t1).not.toBe(first.objects.tokens.t1);
     expect(art.initiative).not.toBe(first.initiative);
     expect(art.objects.texts.x1).toBe(first.objects.texts.x1);
+  });
+
+  it("a lit scene's raw lighting reaches the view verbatim, and the darkness fog stops riding its fog", () => {
+    const scene = playerScene({ fog: { ...playerScene().fog, 'atlas-lighting-darkness': { type: 'lasso', erase: false, order: Number.MAX_SAFE_INTEGER, points: [{ x: 0, y: 0 }] } } });
+    const taken = input(scene, images, LIGHTING());
+    expect(taken.lighting).toEqual({
+      settings: { enabled: true, ambient: 0.2 },
+      walls: LIGHTING().walls,
+      lights: LIGHTING().lights,
+      zones: undefined,
+      exploredPng: 'data:image/png;base64,AAAA',
+    });
+    expect(Object.keys(taken.objects.fog).sort()).toEqual(['f1']);
+  });
+
+  it('an unlit scene keeps every fog operation, the darkness one included, and lights nothing', () => {
+    const scene = playerScene({ fog: { ...playerScene().fog, 'atlas-lighting-darkness': { type: 'lasso', erase: false, order: Number.MAX_SAFE_INTEGER, points: [{ x: 0, y: 0 }] } } });
+    const taken = input(scene, images, null);
+    expect(taken.lighting).toBeUndefined();
+    expect(Object.keys(taken.objects.fog).sort()).toEqual(['atlas-lighting-darkness', 'f1']);
   });
 });

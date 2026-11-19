@@ -1,6 +1,6 @@
 /** Scene messages before each player's `seq` is set, kept under the control channel's size limit. */
 import { MAX_CONTROL_MESSAGE_BYTES, type ControlMessage, type SceneLookMessage, type SceneStateMessage } from '../protocol';
-import { sortedByOrder, type PlayerScene, type ScenePatchBody } from './sceneTypes';
+import { sortedByOrder, type PlayerNativeLighting, type PlayerScene, type ScenePatchBody } from './sceneTypes';
 
 type SceneMessage = Extract<
   ControlMessage,
@@ -70,6 +70,17 @@ export function snapshotMessages(scene: PlayerScene): SceneOutgoing[] | null {
 export function patchMessage(patch: ScenePatchBody): SceneOutgoing | null {
   const message: SceneOutgoing = { v: 1, type: 'scene-patch', set: patch.set, upsert: patch.upsert, remove: patch.remove };
   return byteLength(message) <= MESSAGE_BUDGET_BYTES ? message : null;
+}
+
+/**
+ * The scene's native lighting message, unsequenced like `scene-state` (`session.send`, never the
+ * sequenced channel, so an older page that ignores it sees no gap in its `seq` run). A scene whose
+ * lighting is too large to send shows its players the darkness fog alone (fail closed, as ever),
+ * never a half-lit scene: the message carries `null` then, which turns the native lighting off.
+ */
+export function lightingMessage(sceneId: string, lighting: PlayerNativeLighting | null): ControlMessage {
+  const message: ControlMessage = { v: 1, type: 'scene-lighting', sceneId, lighting };
+  return byteLength(message) <= MESSAGE_BUDGET_BYTES ? message : { v: 1, type: 'scene-lighting', sceneId, lighting: null };
 }
 
 /** Tells a scene's players it is paused or live again. Unsequenced: send it with `session.send`, never on a sequenced channel. */

@@ -42,6 +42,8 @@ const TOKEN_CHECKS: Checks<KeysOfUnion<TokenEntity>> = {
   },
   ringColor: field('hero', 'ringColor', '#3366ff'),
   conditions: field('hero', 'conditions', ['prone', 'frightened']),
+  vision: (t) => expect(tokenOf(t.full, 'hero').vision).toEqual({ enabled: true, range: 200 }),
+  light: (t) => expect(tokenOf(t.full, 'hero').light).toEqual({ bright: 20, dim: 40, color: '#ffcc88', intensity: 1, animation: 'none' }),
   conditionValues: field('hero', 'conditionValues', { frightened: 2 }),
   isHidden: (t) => {
     expect(t.full.input.objects.tokens).not.toHaveProperty('spy');
@@ -264,7 +266,7 @@ describe('the remote view converter covers every sent field', () => {
 
   it('keeps every token field that is not sent out of the remote view: private by default', () => {
     const notSent = (Object.entries(TOKEN_FIELD_COVERAGE) as Array<[string, Coverage]>).filter(([, coverage]) => coverage.status !== 'sent' && coverage.status !== 'used');
-    expect(notSent.map(([key]) => key)).toEqual(expect.arrayContaining(['notePath', 'tags', 'difficulty', 'playerId', 'vision', 'light', 'overriddenMax']));
+    expect(notSent.map(([key]) => key)).toEqual(expect.arrayContaining(['notePath', 'tags', 'difficulty', 'playerId', 'overriddenMax']));
     for (const [key] of notSent) {
       // A name plate shows for a sent name only; the GM's own setting never travels.
       if (key === 'showNameplate') {

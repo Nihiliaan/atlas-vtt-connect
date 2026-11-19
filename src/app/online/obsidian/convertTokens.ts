@@ -40,6 +40,9 @@ export function atlasToken(id: string, token: PlayerToken, imagePath: string, po
     showRing: token.ring !== null,
     ...(token.ring !== null ? { ringColor: token.ring } : {}),
     ...conditionFields(token.conditions),
+    // A view that lights itself reads the token's own vision and carried light; others ignore these fields.
+    ...(token.vision ? { vision: token.vision } : {}),
+    ...(token.light ? { light: token.light } : {}),
     // Where the list by sides files the combatant (`sideOf`); sent only for combatants while the list is by sides. A named
     // side (`sideId`, from the combatant's entry) wins: the token's own `side` reads `opponents` for an older page.
     ...((sideId ?? token.side) && { side: (sideId ?? token.side) as NonNullable<TokenEntity['side']> }),

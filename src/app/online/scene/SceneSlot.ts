@@ -16,13 +16,13 @@ import type { FogCoverage } from './FogCoverage';
 import { createProjectionMemo } from './projectRecords';
 import { diffScenes } from './sceneDiff';
 import type { PresentationLighting } from './sceneLighting';
-import { patchMessage, sceneLookMessage, sceneStateMessage, type SceneOutgoing } from './sceneMessages';
+import { lightingMessage, patchMessage, sceneLookMessage, sceneStateMessage, type SceneOutgoing } from './sceneMessages';
 import {
   FOG_TRUNCATED_NOTICE, FogCoverageCache, type FogCoverages, sameSlice, sceneContext, sliceOf, type Slice,
 } from './sceneSources';
 import type { SlotHost, SlotSource, SlotState } from './slotContracts';
 import { MapSizeWait, SnapshotCache, TickTimer } from './sceneTicks';
-import type { PlayerScene } from './sceneTypes';
+import type { PlayerNativeLighting, PlayerScene } from './sceneTypes';
 import { diceLookToSend } from './sceneValidation';
 
 export type { SlotHost, SlotSource, SlotState } from './slotContracts';
@@ -48,6 +48,10 @@ export class SceneSlot {
   mapPath = '';
   /** The dice look of its map's collection, as its players were last told (`scene-look`); null for none. */
   look: string | null = null;
+  /** The scene's native lighting as the last projection read it; null while the scene is unlit or this Atlas ships none. */
+  private currentLighting: PlayerNativeLighting | null = null;
+  /** The lighting broadcast last, as text, to tell a change; undefined while nothing was broadcast yet. */
+  private lightingSentAs: string | null | undefined = undefined;
   /** The map path `look` was read for, and which read is the latest: an older answer that arrives late is dropped. */
   private lookMap: string | null = null;
   private lookRead = 0;
@@ -128,6 +132,7 @@ export class SceneSlot {
       return;
     }
     this.sendSnapshotTo(playerId);
+    this.sendLightingTo(playerId);
     this.sendLookTo(playerId);
     if (this.state !== 'parked') return;
     void Promise.resolve().then(() => {
@@ -138,6 +143,41 @@ export class SceneSlot {
   /** The scene the GM's view holds for it now, once live and caught up (P2, P8): what the GM's camera, laser and moves act on. */
   shownSnapshot(): SceneSnapshot | null {
     return this.state === 'live' && this.awaiting === null && !this.sight ? this.source.snapshot() : null;
+  }
+
+  /**
+   * The scene's raw lighting inputs, as players that light themselves read them (`scene-lighting`): the walls,
+   * lights, zones, settings and explored memory of the scene last projected. Null when the scene is unlit — the
+   * player's own store shows it unlit, as ever — and null for an Atlas whose snapshot carries none (an older
+   * API): those players keep the darkness fog, fail closed as always.
+   */
+  private nativeLighting(snapshot: SceneSnapshot): PlayerNativeLighting | null {
+    if (!snapshot.lighting.enabled) return null;
+    const { walls, lights, lightZones } = snapshot.objects;
+    if (!walls || !lights) return null;
+    return {
+      settings: snapshot.lighting,
+      walls,
+      lights,
+      ...(lightZones && Object.keys(lightZones).length > 0 ? { zones: lightZones } : {}),
+      explored: snapshot.exploredPng ?? null,
+    };
+  }
+
+  /** Tells a joining player what the scene's lighting is now, whatever was broadcast before; nothing while nothing was ever told (an unlit scene's players' stores show it unlit already). */
+  private sendLightingTo(playerId: string): void {
+    if (this.lightingSentAs === undefined) return;
+    this.host.send(playerId, lightingMessage(this.sceneId, this.currentLighting));
+  }
+
+  /** Tells every player of the scene when its lighting changed since the last tell. */
+  private broadcastLighting(): void {
+    const text = JSON.stringify(this.currentLighting ?? null);
+    // A scene that has never been lit says nothing at all: its players' stores show it unlit already.
+    if (this.currentLighting === null && this.lightingSentAs === undefined) return;
+    if (text === this.lightingSentAs) return;
+    this.lightingSentAs = text;
+    for (const playerId of this.host.audience(this)) this.sendLightingTo(playerId);
   }
 
   /** Its map may have changed (a tab's rename or map): the dice look of the map's collection is read again when it did. */
@@ -247,6 +287,7 @@ export class SceneSlot {
 
   /** A patch against what its players have, or a snapshot when they have nothing of it (or a clear instead of an oversized one). */
   private send(prepared: Prepared): void {
+    this.currentLighting = this.nativeLighting(prepared.snapshot);
     const previous = this.lastSent;
     if (!previous || this.snapshots.failed(previous) || prepared.fog.truncated) {
       this.broadcastSnapshot(prepared);
@@ -265,6 +306,7 @@ export class SceneSlot {
       if (message) this.host.sendSequenced(playerId, message);
       else this.sendSnapshotTo(playerId);
     }
+    this.broadcastLighting();
   }
 
   /**
@@ -283,6 +325,7 @@ export class SceneSlot {
       this.sendSnapshotTo(playerId);
       this.sendLookTo(playerId);
     }
+    this.broadcastLighting();
   }
 
   private setLook(look: string | null): void {

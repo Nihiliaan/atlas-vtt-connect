@@ -37,17 +37,12 @@ function expectAnswerDecides<K extends string>(table: CoverageTable<K>, variants
 }
 
 describe('coverage of dynamic lighting', () => {
-  it('marks how a token sees, the light it carries and the scene\'s lighting as deciding through lighting', () => {
-    expect(TOKEN_FIELD_COVERAGE.vision.status).toBe('lighting');
-    expect(TOKEN_FIELD_COVERAGE.light.status).toBe('lighting');
+  it("marks the scene's lighting as deciding through lighting, and a token's vision and light as shipped", () => {
+    // A player that lights the scene itself reads the token's own vision and carried light (native lighting,
+    // a local superset); a GM-decided player (the web page) never reads them, and Atlas's answer decides.
+    expect(TOKEN_FIELD_COVERAGE.vision.status).toBe('sent');
+    expect(TOKEN_FIELD_COVERAGE.light.status).toBe('sent');
     expect(SCENE_FIELD_COVERAGE.lighting.status).toBe('lighting');
-  });
-
-  it('lets how a token sees and the light it carries decide only through Atlas\'s answer', () => {
-    expectAnswerDecides(TOKEN_FIELD_COVERAGE, {
-      vision: withHero({ vision: { enabled: true, angle: 90 } }),
-      light: withHero({ light: { bright: 10, dim: 20, color: '#ffcc88', intensity: 1, animation: 'none' } }),
-    }, ['vision', 'light']);
   });
 
   it('lets the scene\'s lighting options decide only through Atlas\'s answer, and never its looks', () => {

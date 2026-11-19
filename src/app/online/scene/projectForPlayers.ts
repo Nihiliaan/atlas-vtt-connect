@@ -358,6 +358,9 @@ function projectToken(token: TokenEntity, id: string, context: ProjectionContext
     rotation: finiteOr(token.rotation, 0),
     layer: finiteOr(token.layer, 0),
     image: context.assets.idFor(token.imagePath),
+    // A player that lights the scene itself reads the token's own vision and carried light; others ignore them.
+    ...(token.vision ? { vision: token.vision } : {}),
+    ...(token.light ? { light: token.light } : {}),
     ring: token.showRing === false ? null : textOr(token.ringColor, DEFAULT_RING),
     conditions: character ? projectConditions(token, context.conditions ?? []) : [],
     name: character && rules.showTokenNameplates ? displayName(character) : null,

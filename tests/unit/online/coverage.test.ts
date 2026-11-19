@@ -96,6 +96,10 @@ describe('coverage of map objects', () => {
       fog: add('fog', { id: 'extra', kind: 'fog', type: 'rectangle', timestamp: 9, isErasing: false, x: 0, y: 0, width: 5, height: 5 }),
       texts: add('texts', { ...TEXT, id: 'extra' }),
       drawings: add('drawings', { ...DRAWING, id: 'extra' }),
+      // Native lighting: shipped on `scene-lighting`, never part of the scene projection.
+      walls: add('walls', { extra: { id: 'extra', kind: 'wall', type: 'solid', p1: { x: 0, y: 0 }, p2: { x: 70, y: 0 } } }),
+      lights: add('lights', { extra: { id: 'extra', kind: 'light', x: 10, y: 10, emission: { bright: 20, dim: 40, color: '#ffcc88', intensity: 1, animation: 'none' } } }),
+      lightZones: add('lightZones', { extra: { id: 'extra', kind: 'zone', ambient: 0.5, points: [{ x: 0, y: 0 }, { x: 70, y: 0 }, { x: 70, y: 70 }, { x: 0, y: 70 }] } }),
     };
     expectCoverage(OBJECT_COVERAGE, variants, sceneState(), project);
   });
@@ -212,6 +216,7 @@ describe('coverage of grid and scene fields', () => {
       loaded: (state) => ({ ...state, loaded: false }),
       mapPath: (state) => ({ ...state, mapPath: 'maps/other.atlasmap' }),
       tabId: (state) => ({ ...state, tabId: 'tab-2' }),
+      exploredPng: (state) => ({ ...state, exploredPng: 'data:image/png;base64,AAAA' }),
     };
     expectCoverage(SCENE_FIELD_COVERAGE, variants, sceneState(), project);
   });

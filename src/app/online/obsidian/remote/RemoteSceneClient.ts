@@ -8,7 +8,7 @@
 import type { Disposer, LasersApi, RemotePlayerState, RemoteSceneInput, RemoteView, UiApi } from '@atlas-vtt/api-types';
 import type { PlayerSessionState } from '../../PlayerSession';
 import type { SceneCamera } from '../../scene/sceneCamera';
-import type { PlayerScene } from '../../scene/sceneTypes';
+import type { PlayerNativeLighting, PlayerScene } from '../../scene/sceneTypes';
 import { DICE_LIMITS, isDiceModifier, type DiceLogEntry, type PlayerLaser } from '../../tools/toolMessages';
 import type { OnlineJoinService } from '../OnlineJoinService';
 import type { OnlineSceneSink } from '../onlineJoinTypes';
@@ -88,6 +88,8 @@ export class RemoteSceneClient implements OnlineSceneSink {
   private readonly stops: Disposer[] = [];
   private state: PlayerSessionState | null = null;
   private shown: PlayerScene | null = null;
+  /** The scene's raw lighting inputs, scoped to the scene they name: used only while that scene is shown. */
+  private nativeLighting: { sceneId: string; lighting: PlayerNativeLighting | null } | null = null;
   private controlled: readonly string[] = [];
   /** The player state Atlas has: the same again is not sent, so Atlas's initiative list keeps its element and scroll. */
   private sentPlayer: RemotePlayerState | null = null;
@@ -156,6 +158,17 @@ export class RemoteSceneClient implements OnlineSceneSink {
     this.feedPlayer();
     this.follower.setScene(scene);
     this.showStatus();
+  }
+
+  /**
+   * The scene's raw lighting inputs (`scene-lighting`), or null (the scene shows unlit): the view lights
+   * itself with Atlas's own engine, and the darkness fog stops riding its fog while it does. Held for the
+   * scene it names, so a message for the next scene never lights this one.
+   */
+  lighting(lighting: PlayerNativeLighting | null, sceneId: string): void {
+    if (this.disposed) return;
+    this.nativeLighting = { sceneId, lighting };
+    this.feedScene();
   }
 
   camera(camera: SceneCamera): void {
@@ -245,7 +258,9 @@ export class RemoteSceneClient implements OnlineSceneSink {
   private feedScene(): void {
     if (this.disposed) return;
     const scene = this.shown;
-    const input = scene ? this.memo.input(scene, this.options.service.images, (tokenId) => this.moves.positionOf(tokenId)) : null;
+    const held = this.nativeLighting;
+    const lighting = held && held.sceneId === scene?.sceneId ? held.lighting : null;
+    const input = scene ? this.memo.input(scene, this.options.service.images, (tokenId) => this.moves.positionOf(tokenId), lighting) : null;
     // The images the previous scene showed may go now (`shownUrls`); a scene Atlas refused leaves them shown.
     if (guarded('the scene', () => this.view.setScene(input))) shownUrls.show(this, urlsOf(input));
   }

@@ -104,8 +104,12 @@ export function sliceOf(snapshot: SceneSnapshot): Slice {
     snapshot.background, snapshot.grid, snapshot.objects.tokens, snapshot.objects.texts, snapshot.objects.drawings,
     snapshot.objects.fog, snapshot.widgets.settings, snapshot.widgets.values, snapshot.initiative,
     snapshot.initiativeTrackerOpen, snapshot.lighting,
-    // Walls and lights: what players on Tabletop's 3D board see of them (`projectBoard`).
+    // Walls and lights: what players on Tabletop's 3D board see of them (`projectBoard`), and what
+    // a native-lighting player lights the scene by (`SceneSlot.nativeLighting`).
     (snapshot.objects as { walls?: unknown }).walls, (snapshot.objects as { lights?: unknown }).lights,
+    (snapshot.objects as { lightZones?: unknown }).lightZones,
+    // The explored memory a native-lighting player starts from; a string, so a change compares by value.
+    (snapshot as { exploredPng?: unknown }).exploredPng,
     // A stock Atlas's snapshot carries its note pins (an Atlas API's has none): the readable ones go to players.
     (snapshot.objects as { pins?: unknown }).pins,
     // And its token settings: the instance badges and ring size players see follow them.

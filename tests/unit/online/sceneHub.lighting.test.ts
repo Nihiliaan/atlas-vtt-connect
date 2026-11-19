@@ -73,7 +73,8 @@ describe('SceneHub going live on a lit scene (P8)', () => {
     w.atlas.views.setSnapshot(VIEW, tabScene('a', {}, true));
     const anna = await w.join('anna');
     await w.present('a');
-    expect(typesOf(anna)).toEqual(['scene-clear', 'scene-snapshot', 'scene-fog']);
+    // The lighting rides `scene-lighting`, unsequenced, right after the scene's snapshot and fog.
+    expect(typesOf(anna)).toEqual(['scene-clear', 'scene-snapshot', 'scene-fog', 'scene-lighting']);
     expect(lastSnapshot(anna.received)?.tokens).toEqual({});
     // A never-live tab of a lit scene: no parked projection to keep, so closed at once too.
     expect(w.tabs.tab(tab('a'))).not.toBeNull();

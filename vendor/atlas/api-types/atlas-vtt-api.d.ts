@@ -754,7 +754,7 @@ export declare interface LasersApi {
 declare type LightAnimation = 'none' | 'torch' | 'candle' | 'pulse' | 'magic';
 
 /** What a light gives off. Distances are game units (feet, metres…), converted at render time. */
-declare interface LightEmission {
+export declare interface LightEmission {
     /** Radius of full light. */
     bright: number;
     /** Radius where the light ends; at least `bright`. */
@@ -798,6 +798,13 @@ export declare interface LightingApi {
      * or anything Atlas cannot tell yet, is `pending`. Never includes walls, lights, polygons or sight.
      */
     playerVisibility(viewId: ViewId, options?: PlayerVisibilityOptions): PlayerVisibility;
+    /**
+     * Local superset (native lighting, recorded as a deviation): true when this Atlas's scene snapshots ship the
+     * raw lighting inputs (`SceneSnapshot.objects.walls` and friends), so a session owner lights the scene on the
+     * player's own engine instead of asking for the visibility answer. A lighting namespace without it is not
+     * this Atlas's, whatever else it answers.
+     */
+    readonly nativeLighting?: true;
     /**
      * Called when what `playerVisibility` returns may have changed outside the store (sight recomputed, lighting switched,
      * a deferred darkness due, explored memory decoded) and when the scene's lighting or explored memory changes. Runs
@@ -1149,12 +1156,35 @@ export declare interface RemoteSceneInput {
      * 100,000 px, and a known `type` and `lineType`; anything else throws, so a grid Atlas could never finish drawing is never shown.
      */
     grid: GridState | null;
-    objects: SceneSnapshot['objects'];
+    objects: Pick<SceneSnapshot['objects'], 'tokens' | 'texts' | 'drawings' | 'fog'>;
     /** Token image URL by token id. A token's `notePath` and `statblockPath` are dropped: they name another vault's notes. */
     tokenImages: Readonly<Record<string, string | null>>;
     widgets: SceneSnapshot['widgets'];
     /** The initiative list shows whenever `entries` is non-empty. An entry's `statblockPath` is dropped, and an `imagePath` that is not an image URL shows no avatar. */
     initiative: InitiativeState;
+    /** Local superset (native lighting): the scene's lighting inputs, for a view that lights itself with Atlas's own engine; null or left out shows the scene unlit, as ever. */
+    lighting?: RemoteLightingInput | null;
+}
+
+/**
+ * Local superset (native lighting): the scene's raw lighting inputs, for a remote view that lights
+ * itself with Atlas's own engine (as Atlas Online ships its `lighting` and `sight` inputs to a
+ * player page). The sight the view renders is its player's own: only the tokens of
+ * `RemotePlayerState.movableTokenIds` give sight, by the `vision` each shipped token carries — the
+ * view never reads a statblock. Everything here is the session owner's to send, and a view never
+ * saves any of it.
+ */
+export declare interface RemoteLightingInput {
+    /** The GM's lighting settings, verbatim (`SceneLighting`): `enabled` lights the scene. */
+    settings: SceneLighting;
+    /** The walls sight and light stop at. */
+    walls: Readonly<Record<string, WallSegment>>;
+    /** The lights that shine, tokens' carried lights included. */
+    lights: Readonly<Record<string, LightSource>>;
+    /** The ambient light zones; none where the scene has none. */
+    zones?: Readonly<Record<string, LightZone>>;
+    /** The viewed level's saved explored memory (a PNG data URL, coverage in the alpha channel); the view records further exploration locally and never saves it. */
+    exploredPng?: string | null;
 }
 
 export declare interface RemoteStatus {
@@ -1500,6 +1530,15 @@ export declare interface SceneSnapshot {
         readonly texts: Readonly<Record<string, TextElement>>;
         readonly drawings: Readonly<Record<string, DrawingStroke>>;
         readonly fog: Readonly<Record<string, FogOperation>>;
+        /**
+         * Local superset beyond the upstream 1.18.0 snapshot (native lighting, recorded as a deviation): the lit
+         * scene's raw lighting geometry. A session owner ships these to players that render the scene's lighting
+         * themselves (Atlas native lighting on their own engine), as Atlas Online ships its `lighting` and `sight`
+         * inputs; decide by them where the renderer is not Atlas's own.
+         */
+        readonly walls?: Readonly<Record<string, WallSegment>>;
+        readonly lights?: Readonly<Record<string, LightSource>>;
+        readonly lightZones?: Readonly<Record<string, LightZone>>;
     };
     readonly widgets: {
         readonly settings: WidgetSettings;
@@ -1507,8 +1546,18 @@ export declare interface SceneSnapshot {
     };
     readonly initiative: InitiativeState;
     readonly initiativeTrackerOpen: boolean;
-    /** The GM's lighting settings: an extension should never send them to players, only decide by them (with `lighting.playerVisibility`). */
+    /**
+     * The GM's lighting settings. Beyond the upstream note ("never send them to players"), a session owner may now
+     * ship them to players that render lighting natively (local superset, recorded as a deviation); decide by them
+     * where the renderer is not Atlas's own (with `lighting.playerVisibility`).
+     */
     readonly lighting: SceneLighting;
+    /**
+     * Local superset (native lighting): the viewed level's saved explored memory (a PNG data URL, coverage in the
+     * alpha channel); null while none is saved. A session owner ships it so a player's own engine starts from the
+     * GM's memory; the player records further exploration locally and never saves it anywhere.
+     */
+    readonly exploredPng?: string | null;
 }
 
 /** 1.17.0 (`scene-tabs`): the scene tab whose eye was right-clicked, read anew each time the menu reads its sections. */
@@ -1667,7 +1716,7 @@ export declare interface TokenSettings {
 }
 
 /** How a token sees. Distances are game units. */
-declare interface TokenVision {
+export declare interface TokenVision {
     enabled: boolean;
     /** Sight range; unset is unlimited. */
     range?: number;

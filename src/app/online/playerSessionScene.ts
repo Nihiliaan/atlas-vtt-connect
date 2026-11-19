@@ -8,13 +8,15 @@ import { decodeControl, type ControlMessage } from './protocol';
 import { drawableGridFilter } from './scene/drawableGrid';
 import { PlayerSceneMirror } from './scene/PlayerSceneMirror';
 import { cameraOfMessage, type SceneCamera } from './scene/sceneCamera';
-import type { PlayerScene } from './scene/sceneTypes';
+import type { PlayerNativeLighting, PlayerScene } from './scene/sceneTypes';
 
 export interface PlayerSceneInboxOptions {
   /** Asks the GM for a fresh snapshot after `seq`. */
   sendResync(seq: number): void;
   /** The presented scene changed: a snapshot or patch applied, or null when the GM shows none. */
   onScene(scene: PlayerScene | null): void;
+  /** The scene's raw lighting inputs arrived, or null (the scene shows unlit). Scoped to the scene it names. */
+  onLighting?(lighting: PlayerNativeLighting | null, sceneId: string): void;
   /** The GM's latest camera, whatever its scene. */
   onCamera(camera: SceneCamera): void;
   /** The shown scene was paused or is live again; a new scene, or none, is never paused. */
@@ -92,6 +94,10 @@ export class PlayerSceneInbox {
       case 'scene-camera':
         this.lastCamera = cameraOfMessage(message);
         this.options.onCamera(this.lastCamera);
+        return true;
+      case 'scene-lighting':
+        // Scoped to the scene it names, like `scene-state`: a lighting message for another scene is not ours.
+        this.options.onLighting?.(message.lighting, message.sceneId);
         return true;
       case 'scene-state':
         // For the scene shown only: one the player does not have is another scene's.

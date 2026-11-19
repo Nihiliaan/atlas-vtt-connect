@@ -11,6 +11,9 @@
  * - `lighting`: never sent, in any message; with dynamic lighting on and the scene lit it
  *   decides what players receive, through the lighting the GM's player window is drawn by
  *   (`PlayerLighting`): which tokens they see and the darkness over the map. Off, it changes nothing.
+ * - `native`: sent to Obsidian players that light the scene themselves, verbatim on the
+ *   `scene-lighting` message (`SceneSlot.nativeLighting`); the scene projection itself never
+ *   changes from it, and a player without the message never sees it.
  * - `gm-only`: never changes what players receive; `reason` says why.
  * - `not-yet`: not sent yet; `piece` names the work expected to add it.
  *
@@ -21,6 +24,7 @@ import type { CollectionGridDefaults, DrawingStroke, FogOperation, GridState, In
 export type Coverage =
   | { readonly status: 'sent' }
   | { readonly status: 'lighting' }
+  | { readonly status: 'native' }
   | { readonly status: 'used'; readonly reason: string }
   | { readonly status: 'gm-only'; readonly reason: string }
   | { readonly status: 'not-yet'; readonly piece: string };
@@ -32,6 +36,8 @@ export type KeysOfUnion<T> = T extends unknown ? keyof T : never;
 
 const SENT: Coverage = { status: 'sent' };
 const LIGHTING: Coverage = { status: 'lighting' };
+/** Shipped verbatim on `scene-lighting` to players that light themselves; the scene projection never reads it. */
+const NATIVE: Coverage = { status: 'native' };
 const used = (reason: string): Coverage => ({ status: 'used', reason });
 const gmOnly = (reason: string): Coverage => ({ status: 'gm-only', reason });
 const notYet = (piece: string): Coverage => ({ status: 'not-yet', piece });
@@ -46,6 +52,9 @@ export const OBJECT_COVERAGE: CoverageTable<keyof SceneSnapshot['objects']> = {
   fog: SENT,
   texts: SENT,
   drawings: SENT,
+  walls: NATIVE,
+  lights: NATIVE,
+  lightZones: NATIVE,
 };
 
 export const TOKEN_FIELD_COVERAGE: CoverageTable<KeysOfUnion<TokenEntity>> = {
@@ -75,8 +84,10 @@ export const TOKEN_FIELD_COVERAGE: CoverageTable<KeysOfUnion<TokenEntity>> = {
   playerLinked: LOCAL_PLAYER_LINK,
   playerId: LOCAL_PLAYER_LINK,
   playerCharacterId: LOCAL_PLAYER_LINK,
-  vision: LIGHTING,
-  light: LIGHTING,
+  // Shipped verbatim with the token: a player that lights the scene itself reads them for its own sight and
+  // carried lights; a GM-decided player (the web page) never reads them, and its visibility is decided here.
+  vision: SENT,
+  light: SENT,
   // Sent as `PlayerToken.side` only for a combatant while the player window lists by sides (`withCombatantSides`); the window files it by `sideOf`.
   side: SENT,
   instanceNumber: notYet('instance badges, with the scene\'s Show instance badges setting (a later piece)'),
@@ -177,6 +188,8 @@ export const SCENE_FIELD_COVERAGE: CoverageTable<keyof SceneSnapshot> = {
   mapPath: gmOnly("the vault path of the GM's map file; players get the map's image by its fingerprint"),
   // API 1.17.0: which tab the scene is; it decides which players get it (split party), and is never sent.
   tabId: gmOnly("names the GM's scene tab; players get a scene id of their own"),
+  // The explored memory a native-lighting player starts from, verbatim on `scene-lighting`.
+  exploredPng: NATIVE,
 };
 
 /** The collection's measurement settings, which decide how the page labels distances (ruler, measure tool). */

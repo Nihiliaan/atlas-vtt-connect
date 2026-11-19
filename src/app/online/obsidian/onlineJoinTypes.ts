@@ -9,13 +9,15 @@ import type { DiceSelection } from '@atlas-vtt/shared/rules';
 import type { BoardDiceOffer, PlayerSessionState } from '../PlayerSession';
 import { INCOMPLETE_LINK_TEXT, NAME_PROBLEM_TEXT } from '../page/pageScreen';
 import type { SceneCamera } from '../scene/sceneCamera';
-import type { PlayerScene } from '../scene/sceneTypes';
+import type { PlayerNativeLighting, PlayerScene } from '../scene/sceneTypes';
 import type { DiceLogEntry, PlayerLaser } from '../tools/toolMessages';
 
 /** What the scene tab takes from the joined session. */
 export interface OnlineSceneSink {
   session(state: PlayerSessionState): void;
   scene(scene: PlayerScene | null): void;
+  /** The scene's raw lighting inputs (`scene-lighting`), or null (unlit): a view that lights itself with Atlas's own engine reads them; others leave it out. */
+  lighting?(lighting: PlayerNativeLighting | null, sceneId: string): void;
   camera(camera: SceneCamera): void;
   control(tokenIds: readonly string[]): void;
   moveRefused(tokenId: string): void;

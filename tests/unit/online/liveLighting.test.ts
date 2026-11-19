@@ -150,8 +150,10 @@ describe.each(HUB_PATHS)('the broadcaster with dynamic lighting, $atlas', ({ tab
     host.atlas.lighting.setVisibility(host.view, UNLIT);
     await vi.advanceTimersByTimeAsync(SCENE_TICK_MS);
     expect(Object.keys(host.players().tokens).sort()).toEqual(['goblin', 'hero']);
-    expect(host.sent.map((message) => message.type)).toEqual(['scene-snapshot', 'scene-fog', 'scene-patch']);
-    expect(JSON.stringify(host.sent)).not.toMatch(/"(walls|p1|vision|lights|shown|perception)"/);
+    expect(host.sent.map((message) => message.type)).toEqual(['scene-snapshot', 'scene-fog', 'scene-lighting', 'scene-patch']);
+    // The scene messages never carry the lighting's raw geometry (walls, vision, perception); a native-lighting
+    // player gets the walls verbatim on `scene-lighting` by the table's own choice, so that one is excluded.
+    expect(JSON.stringify(host.sent.filter((message) => message.type !== 'scene-lighting'))).not.toMatch(/"(walls|p1|vision|lights|shown|perception)"/);
     host.broadcaster.stop();
   });
 

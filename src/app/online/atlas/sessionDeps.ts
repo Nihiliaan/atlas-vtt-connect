@@ -1,7 +1,7 @@
 /** The `Deps` of `OnlineSessionService` that come from Atlas: the presented scene, the collections' rules, Atlas's settings. */
 import type { AtlasExtension, DiceApi, LasersApi, LightingApi, TokensApi } from '@atlas-vtt/api-types';
 import type { Deps } from '../OnlineSessionService';
-import { liveLighting } from '../scene/sceneLighting';
+import { liveLighting, nativeLightingSource } from '../scene/sceneLighting';
 import type { DiceLookSource } from '../scene/sceneSources';
 import { presentedSource } from './presentedSource';
 import { handouts } from '../handouts';
@@ -82,7 +82,7 @@ export function sessionDeps(atlas: SessionAtlas, { dice, lasers, lighting, token
     pings: pingRelayPart(lasers),
     templates: templateHostPart(lasers, (mapPath) => atlas.rules.forMap(mapPath).measurement.coneAngle),
     handout: handouts,
-    ...(lighting ? { lighting: liveLighting(lighting) } : {}),
+    ...(lighting ? { lighting: nativeLightingSource(liveLighting(lighting), lighting.nativeLighting) } : {}),
     // One per hosted session, disposed with it.
     ...(sceneTabs === true && typeof atlas.views.showTab === 'function' ? { tabScenes: () => createTabScenes(atlas) } : {}),
   };

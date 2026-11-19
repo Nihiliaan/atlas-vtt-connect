@@ -63,6 +63,30 @@ export function isSceneCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= SCENE_LIMITS.records;
 }
 
+/** The caps of a `scene-lighting` payload: Atlas Online's own record caps, and room for an explored memory PNG. */
+export const NATIVE_LIGHTING_LIMITS = { walls: 20_000, lights: 2_000, zones: 1_000, exploredLength: 2_000_000 } as const;
+
+/**
+ * A `scene-lighting` payload, checked shallowly: the sender is the GM's own build over a DTLS-protected
+ * channel, and the remote view that consumes the records freezes, caps and fails closed on them. Here the
+ * shapes must only be records of records with a settings object that says whether the scene is lit.
+ */
+export function isPlayerNativeLighting(value: unknown): boolean {
+  if (!isFields(value)) return false;
+  return isPlayerNativeLightingFields(value);
+}
+
+function isPlayerNativeLightingFields(value: Fields): boolean {
+  const settings = value.settings;
+  if (!isFields(settings) || typeof settings.enabled !== 'boolean' || !isNumber(settings.ambient)) return false;
+  const records = (record: unknown, cap: number): boolean => isFields(record) && Object.keys(record).length <= cap
+    && Object.values(record).every((entry) => isFields(entry));
+  return records(value.walls, NATIVE_LIGHTING_LIMITS.walls) && records(value.lights, NATIVE_LIGHTING_LIMITS.lights)
+    && (value.zones === undefined || value.zones === null || records(value.zones, NATIVE_LIGHTING_LIMITS.zones))
+    && (value.explored === undefined || value.explored === null
+      || (typeof value.explored === 'string' && value.explored.length <= NATIVE_LIGHTING_LIMITS.exploredLength));
+}
+
 /** A `scene-camera`: a centre within the coordinate range and a positive size within it. */
 export function isSceneCamera(message: Fields): boolean {
   const isExtent = (value: unknown): boolean => isCoordinate(value) && value > 0;

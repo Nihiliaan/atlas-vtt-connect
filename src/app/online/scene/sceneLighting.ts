@@ -48,6 +48,32 @@ export function noLightingCapability(notify: (message: string) => void): Lightin
 }
 
 /**
+ * With Atlas's own native lighting (a session whose snapshot ships the scene's walls, lights and explored
+ * memory), the GM sends everything and each player lights the scene itself with Atlas's own engine: a lit
+ * scene projects open (no darkness, no token gating — the player's own sight decides), an unlit one as ever.
+ * The visibility answer is not asked, so nothing ever waits on it (no P8 gate): a lit scene never blocks the
+ * slot while a CPU raster is not worked out.
+ */
+export function nativeLightingSource(delegate: LightingSource, native?: boolean): LightingSource {
+  return {
+    open: ({ viewId, sceneId }, onDue) => {
+      const inner = delegate.open({ viewId, sceneId }, onDue);
+      let own = native === true;
+      return {
+        frame: (snapshot) => {
+          own = native === true && snapshot.lighting.enabled === true;
+          if (own) return OPEN_FRAME;
+          return inner.frame(snapshot);
+        },
+        restart: () => inner.restart(),
+        pending: () => (own ? false : inner.pending?.() ?? false),
+        dispose: () => inner.dispose(),
+      };
+    },
+  };
+}
+
+/**
  * Atlas's answer decides, never the snapshot's lighting flag: `pending` is dark and `ready` is used though the
  * snapshot reads unlit (a map loading or a tab switch), and `unlit` on a scene saved lit is open, not closed:
  * with dynamic lighting off the player window shows the scene as unlit.

@@ -12,7 +12,7 @@ import { mergeDiceLog, ownRolls } from '../page/diceLogModel';
 import type { BoardDiceOffer, PlayerSession, PlayerSessionState, PlayerShareHandler } from '../PlayerSession';
 import { createJoinSession } from '../preview/joinSession';
 import type { SceneCamera } from '../scene/sceneCamera';
-import type { PlayerScene } from '../scene/sceneTypes';
+import type { PlayerNativeLighting, PlayerScene } from '../scene/sceneTypes';
 import type { JoinIdentity } from '../sharing/identity/JoinIdentity';
 import type { DiceLogEntry } from '../tools/toolMessages';
 import type { ClientTransport } from '../transport/types';
@@ -27,6 +27,8 @@ export interface Joined {
   /** The tab was opened for this join: a re-admission after Reconnect opens no second one. */
   opened: boolean;
   scene: PlayerScene | null;
+  /** The scene's raw lighting inputs (`scene-lighting`), scoped to the scene it names; null before any. */
+  lighting: { sceneId: string; lighting: PlayerNativeLighting | null } | null;
   camera: SceneCamera | null;
   control: readonly string[];
   dice: readonly DiceLogEntry[];
@@ -92,6 +94,11 @@ export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSessio
       if (!current()) return;
       joined.scene = scene;
       host.sink()?.scene(scene);
+    },
+    onLighting: (lighting, sceneId) => {
+      if (!current()) return;
+      joined.lighting = { sceneId, lighting };
+      host.sink()?.lighting?.(lighting, sceneId);
     },
     onCamera: (camera) => {
       if (!current()) return;
@@ -177,6 +184,7 @@ export function catchUp(sink: OnlineSceneSink, joined: Joined, session: PlayerSe
     () => sink.control(joined.control),
     () => sink.diceLog(joined.dice),
     () => sink.scene(joined.scene),
+    () => { if (joined.lighting) sink.lighting?.(joined.lighting.lighting, joined.lighting.sceneId); },
     () => sink.paused?.(joined.paused),
     () => sink.diceLook?.(joined.diceLook),
     () => sink.sheets?.(joined.sheets),
