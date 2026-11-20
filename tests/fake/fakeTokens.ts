@@ -1,4 +1,4 @@
-import type { GridState, Point, SceneSnapshot, TokenEntity, TokenMove, TokenMoveOptions, TokenMoveResult, TokensApi, ViewId } from '@atlas-vtt/api-types';
+import type { GridState, Point, SceneSnapshot, TokenDragPhase, TokenDragResult, TokenEntity, TokenMove, TokenMoveOptions, TokenMoveResult, TokensApi, ViewId } from '@atlas-vtt/api-types';
 import { createHexLayout, isHexGridType, nearestHexCenter, snapTokenCenter } from '@atlas-vtt/shared/grid';
 import type { FakeViews } from './fakeViews';
 
@@ -75,6 +75,12 @@ function settled(options: unknown): Required<TokenMoveOptions> {
 /** Atlas's `tokens` over the fake views; each successful move is one undo step, which `undo` takes back. */
 export class FakeTokens {
   private readonly steps = new Map<ViewId, Tokens[]>();
+  /** The `drag` phases the handlers asked for, newest last; answered by `dragAnswer`. */
+  readonly dragCalls: Array<{ viewId: ViewId; tokenId: string; x: number; y: number; phase: TokenDragPhase }> = [];
+  /** What the next `drag` answers; a test sets it to refuse. */
+  dragAnswer: TokenDragResult = { ok: true };
+  /** Where each drag being followed was taken from, by view and token. */
+  private readonly dragStarts = new Map<string, Point>();
 
   constructor(private readonly views: FakeViews) {}
 
@@ -99,7 +105,48 @@ export class FakeTokens {
         return frozenPoint(scene ? snapDropped(scene.grid, { x: point.x, y: point.y }, tokenSize) : point);
       },
       move: (viewId: ViewId, moves: readonly TokenMove[], options?: TokenMoveOptions): TokenMoveResult => this.move(viewId, moves, options),
+      drag: (viewId: ViewId, tokenId: string, x: number, y: number, phase: TokenDragPhase): TokenDragResult => {
+        this.dragCalls.push({ viewId, tokenId, x, y, phase });
+        return this.dragFollow(viewId, tokenId, x, y, phase);
+      },
     });
+  }
+
+  /**
+   * The drag follow as Atlas's own runs it (`api/tokenDrag.ts`): every phase writes the token's place in
+   * the view's store, the start remembers where it was taken from, the end pushes one undo step (the
+   * whole drag) and the cancel puts it back and commits nothing.
+   */
+  private dragFollow(viewId: ViewId, tokenId: string, x: number, y: number, phase: TokenDragPhase): TokenDragResult {
+    const scene = this.views.sceneOf(viewId);
+    if (!scene || !this.views.isLoaded(viewId)) return { ok: false, reason: 'not-loaded' };
+    const token = Object.hasOwn(scene.objects.tokens, tokenId) ? scene.objects.tokens[tokenId] ?? null : null;
+    if (!token) return { ok: false, reason: 'unknown-token' };
+    const key = `${viewId}
+${tokenId}`;
+    const setPos = (px: number, py: number): void => {
+      const current = this.views.sceneOf(viewId)!;
+      this.views.update(viewId, { objects: { ...current.objects, tokens: { ...current.objects.tokens, [tokenId]: { ...current.objects.tokens[tokenId]!, x: px, y: py } } } });
+    };
+    if (phase === 'cancel') {
+      const from = this.dragStarts.get(key);
+      if (from) setPos(from.x, from.y);
+      this.dragStarts.delete(key);
+      return { ok: true };
+    }
+    if (phase === 'start') this.dragStarts.set(key, { x: token.x, y: token.y });
+    if (phase !== 'end') {
+      setPos(x, y);
+      return { ok: true };
+    }
+    setPos(x, y);
+    const from = this.dragStarts.get(key) ?? { x: token.x, y: token.y };
+    this.dragStarts.delete(key);
+    const current = this.views.sceneOf(viewId)!;
+    const history = this.steps.get(viewId) ?? [];
+    history.push(current.objects.tokens);
+    this.steps.set(viewId, history);
+    return { ok: true };
   }
 
   private move(viewId: ViewId, moves: readonly TokenMove[], options: unknown): TokenMoveResult {

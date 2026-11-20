@@ -17,6 +17,7 @@ import type { SceneSession } from '../scene/sceneSources';
 import type { ScenePoint } from '../scene/sceneTypes';
 import type { SlotProjection } from '../scene/slotViews';
 import type { TokenControl } from './TokenControl';
+import { LiveDrags } from './TokenDragHandler';
 import { heldOffTurn } from './turnHold';
 
 export const MOVES_PER_SECOND = 10;
@@ -28,8 +29,10 @@ export interface TokenMoveHandlerOptions {
   /** The scene each player has, and the one the GM's view shows: moves are checked against both. */
   projection: Pick<SlotProjection, 'slotOf' | 'shownSnapshot'>;
   control: TokenControl;
-  /** Atlas's token moves: the snapping, the map edge and the undo step are its. */
-  tokens: Pick<TokensApi, 'move'>;
+  /** Atlas's token moves: the snapping, the map edge and the undo step are its. A followed drag's drop ends through `drag`. */
+  tokens: Pick<TokensApi, 'move' | 'drag'>;
+  /** The drags being followed live (`TokenDragHandler`): the drop of one ends through `drag`, not as a fresh move. */
+  drags: LiveDrags;
   /** Whether the GM lets players move only on their turn (Atlas's "Players move only on their turn"); asked at each move. Without it they may move at any time. */
   movesOnTurn?: () => boolean;
 }
@@ -84,6 +87,11 @@ export class TokenMoveHandler implements SessionHandler {
     const snapshot = projection.shownSnapshot(slot.sceneId);
     if (!snapshot || !Object.hasOwn(scene.tokens, move.tokenId) || !Object.hasOwn(snapshot.objects.tokens, move.tokenId)) return false;
     // Atlas refuses a hidden token itself (no `allowHidden`), also one hidden since the hub's last tick.
+    // A drag being followed ends here: the drop puts it down through `drag` (its hold, wall stop and
+    // undo step are the follow's), never as a fresh move of a token the follow already moved.
+    if (this.options.drags.has(playerId, move.tokenId) && tokens.drag) {
+      return tokens.drag(slot.tab.viewId, move.tokenId, x, y, 'end').ok;
+    }
     return tokens.move(slot.tab.viewId, [{ tokenId: move.tokenId, x, y }], { snap: true, clampToMap: true }).ok;
   }
 }

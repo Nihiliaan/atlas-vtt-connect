@@ -11,13 +11,14 @@ import type { SlotProjection } from '../scene/slotViews';
 import { ControlLists } from './ControlLists';
 import { watchDeletedTokens } from './deletedTokens';
 import { TokenControl } from './TokenControl';
+import { TokenDragHandler } from './TokenDragHandler';
 import { TokenMoveHandler } from './TokenMoveHandler';
 
 export interface TokenControlHostOptions {
   session: SceneSession;
   /** The scene each player has (the scene hub): lists and moves are worked out against it. */
   projection: SlotProjection;
-  tokens: Pick<TokensApi, 'move'>;
+  tokens: Pick<TokensApi, 'move' | 'drag'>;
   /** Whether players move only on their turn (`TokenMoveHandler`); without it they move at any time. */
   movesOnTurn?: () => boolean;
 }
@@ -29,17 +30,21 @@ export class TokenControlHost {
   readonly control = new TokenControl();
   private readonly lists: ControlLists;
   private readonly moves: TokenMoveHandler;
+  private readonly dragFollow: TokenDragHandler;
   private stopWatching: (() => void) | null = null;
 
   constructor(private readonly options: TokenControlHostOptions) {
     this.lists = new ControlLists({ session: options.session, control: this.control, projection: options.projection });
-    this.moves = new TokenMoveHandler({ ...options, control: this.control });
+    const dragFollow = new TokenDragHandler({ ...options, control: this.control });
+    this.dragFollow = dragFollow;
+    this.moves = new TokenMoveHandler({ ...options, control: this.control, drags: dragFollow.drags });
   }
 
   start(): void {
     if (this.stopWatching) return;
     this.lists.start();
     this.moves.start();
+    this.dragFollow.start();
     this.stopWatching = watchDeletedTokens(this.options.projection, this.control);
   }
 
@@ -48,10 +53,13 @@ export class TokenControlHost {
     this.stopWatching = null;
     this.lists.stop();
     this.moves.stop();
+    this.dragFollow.stop();
   }
 
-  /** The session's players changed: a removed (kicked) player loses their tokens; one who is only gone keeps them. */
+
+  /** The session's players changed: a removed (kicked) player loses their tokens; one who is only gone keeps them. Their rate windows and drags end. */
   playersChanged(players: readonly SessionPlayer[]): void {
+    this.dragFollow.retainPlayers(new Set(players.map((player) => player.playerId)));
     const known = new Set(players.map((player) => player.playerId));
     this.control.retainPlayers(known);
     this.moves.retainPlayers(known);

@@ -20,7 +20,7 @@ import { openIndexedDbImageStore } from '../assets/indexedDbImageStore';
 import { parseJoinLink, type JoinTarget } from '../joinLink';
 import { onlineSessionStore } from '../onlineSessionStore';
 import type { PlayerSessionState, PlayerShareHandler } from '../PlayerSession';
-import { normalizePlayerName } from '../protocol';
+import { normalizePlayerName, type TokenDragWirePhase } from '../protocol';
 import type { ScenePoint } from '../scene/sceneTypes';
 import { DeviceKeys, obsidianLocalStore } from '../sharing/identity/deviceKeys';
 import { webIdentityCrypto, type IdentityCrypto } from '../sharing/identity/identityCrypto';
@@ -278,6 +278,11 @@ export class OnlineJoinService {
 
   sendTokenMove(tokenId: string, x: number, y: number): boolean {
     return this.joined?.session?.sendTokenMove(tokenId, x, y) ?? false;
+  }
+
+  /** Says where the player's pointer has a token of theirs while a drag lasts (`token-drag`); false when it cannot go. */
+  sendTokenDrag(tokenId: string, x: number, y: number, phase: TokenDragWirePhase): boolean {
+    return this.joined?.session?.sendTokenDrag(tokenId, x, y, phase) ?? false;
   }
 
   sendDiceRoll(dice: DiceSelection, modifier: number, advantage?: AdvantageSide): boolean {

@@ -8,6 +8,7 @@ import { decodeControl, encodeControl, type DeviceProof, type PresencePlayer, ty
 import { PlayerSceneInbox } from './playerSessionScene';
 import type { BoardCamera, BoardExtras } from './scene/boardTypes';
 import type { SceneCamera } from './scene/sceneCamera';
+import type { TokenDragWirePhase } from './protocol';
 import type { PlayerNativeLighting, PlayerScene, ScenePoint } from './scene/sceneTypes';
 import type { DiceLogEntry, OfferedDiceRules, PhysicalRoll, PlayerLaser } from './tools/toolMessages';
 import type { AdvantageSide, SheetRollRef, TokenSheet } from './tools/sheets';
@@ -168,6 +169,18 @@ export class PlayerSession {
     const scene = this.inbox.scene;
     if (this.finished || this.state.status !== 'admitted' || !this.link || !scene) return false;
     this.link.send('control', encodeControl({ v: 1, type: 'token-move', sceneId: scene.sceneId, tokenId, x, y }));
+    return true;
+  }
+
+  /**
+   * Says where the player's pointer has a token of theirs while a drag lasts (`token-drag`): the GM follows
+   * the drag live on its own map. False when it cannot go (not admitted, no link, no scene). The drop still
+   * goes as `sendTokenMove`, which ends the follow.
+   */
+  sendTokenDrag(tokenId: string, x: number, y: number, phase: TokenDragWirePhase): boolean {
+    const scene = this.inbox.scene;
+    if (this.finished || this.state.status !== 'admitted' || !this.link || !scene) return false;
+    this.link.send('control', encodeControl({ v: 1, type: 'token-drag', sceneId: scene.sceneId, tokenId, x, y, phase }));
     return true;
   }
 

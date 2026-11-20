@@ -20,6 +20,9 @@ import { isMapSpells, isSpell, isSpellId, isSpellRequests, isSpellWordsList, typ
 import { cleanLoggedEntries, isDiceLogEntries, isDiceModifier, isDiceSelection, isLaserColor, isLaserPoints, isLaserTimes, isOfferedDiceRules, isPhysicalRoll, type DiceLogEntry, type OfferedDiceRules, type PhysicalDie } from './tools/toolMessages';
 export const PROTOCOL_VERSION = 1;
 export const MAX_CONTROL_MESSAGE_BYTES = 256 * 1024;
+/** The phases of a `token-drag` message: the drop is `token-move`'s, not one of these. */
+export type TokenDragWirePhase = 'start' | 'move' | 'cancel';
+const DRAG_PHASES: readonly TokenDragWirePhase[] = ['start', 'move', 'cancel'];
 export const MAX_PLAYER_NAME_LENGTH = 40;
 /** The most tokens one player may control, and so the longest `token-control` list. */
 export const MAX_CONTROLLED_TOKENS = 256;
@@ -112,6 +115,13 @@ export type ControlMessage =
   | { v: 1; type: 'token-control'; tokenIds: string[] }
   /** Player to GM, once per drop: where the player let go of one of their tokens, in world units. */
   | { v: 1; type: 'token-move'; sceneId: string; tokenId: string; x: number; y: number }
+  /**
+   * Player to GM, about 30 a second while a drag lasts: where the player's pointer has their token now
+   * (`phase`: the first of a drag is `start`). The GM follows the drag live on its own map; the drop still
+   * arrives as `token-move`, which ends the follow (`TokensApi.drag`, local superset). A player that does
+   * not know it never sends it.
+   */
+  | { v: 1; type: 'token-drag'; sceneId: string; tokenId: string; x: number; y: number; phase: TokenDragWirePhase }
   /** GM to the player who sent the move: it failed a check, so the token stays where the scene has it. */
   | { v: 1; type: 'token-move-refused'; tokenId: string }
   /** Player to GM: a roll from the dice tray, rolled on the GM's side; with `advantage`, on the side the player chose (a lone d20). */
@@ -167,7 +177,7 @@ export type ControlMessage =
 
 /** What an admitted player may send besides `ping`, `pong` and `bye`; the GM drops every other type from a player. */
 export const PLAYER_MESSAGE_TYPES: ReadonlySet<ControlMessage['type']> = new Set<ControlMessage['type']>([
-  'scene-resync', 'token-move', 'dice-roll', 'dice-result', 'laser', 'sheet-roll', 'map-ping', 'map-template', 'note-request', 'board-request', 'ar-view', 'ar-survey', 'map-spell', 'player-color',
+  'scene-resync', 'token-move', 'token-drag', 'dice-roll', 'dice-result', 'laser', 'sheet-roll', 'map-ping', 'map-template', 'note-request', 'board-request', 'ar-view', 'ar-survey', 'map-spell', 'player-color',
 ]);
 
 export type Decoded =
@@ -224,6 +234,8 @@ const VALIDATORS: Record<ControlMessage['type'], (m: Fields) => boolean> = {
   // Any number: one JSON reads as Infinity (`1e400`) is the GM's check to refuse, not a broken message.
   'token-move': (m) => isSceneId(m.sceneId) && isSceneId(m.tokenId) && typeof m.x === 'number' && typeof m.y === 'number',
   'token-move-refused': (m) => isSceneId(m.tokenId),
+  'token-drag': (m) => isSceneId(m.sceneId) && isSceneId(m.tokenId) && typeof m.x === 'number' && typeof m.y === 'number'
+    && DRAG_PHASES.includes(m.phase as TokenDragWirePhase),
   'dice-roll': (m) => isDiceSelection(m.dice) && isDiceModifier(m.modifier) && (m.advantage === undefined || (ADVANTAGE_SIDES as readonly unknown[]).includes(m.advantage)),
   'dice-result': (m) => isPhysicalRoll(m),
   'dice-log': (m) => isDiceLogEntries(m.entries) && typeof m.replay === 'boolean',

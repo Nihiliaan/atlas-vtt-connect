@@ -13,7 +13,7 @@ import type { MapTemplate } from '../tools/templates';
 import type { SheetCard } from '../tools/sheetCards';
 
 /** The tokens the GM assigns players, moved through Atlas's `tokens.move`; without `tokens` there is no host and no control list is sent. */
-export function tokenControlPart(tokens: TokensApi, movesOnTurn?: () => boolean): NonNullable<OptionalParts['tokenControl']> {
+export function tokenControlPart(tokens: Pick<TokensApi, 'move' | 'drag'>, movesOnTurn?: () => boolean): NonNullable<OptionalParts['tokenControl']> {
   return ({ session, projection }) => new TokenControlHost({ session, projection, tokens, ...(movesOnTurn ? { movesOnTurn } : {}) });
 }
 

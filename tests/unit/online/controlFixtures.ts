@@ -71,6 +71,8 @@ export interface ControlPlayer {
   sendRaw(text: string): void;
   /** A `token-move` on the player's current link, for the scene players have unless `sceneId` is given. */
   move(tokenId: string, x: number, y: number, sceneId?: string): void;
+  /** A `token-drag` on the player's current link, for the scene players have. */
+  drag(tokenId: string, x: number, y: number, phase: 'start' | 'move' | 'cancel', sceneId?: string): void;
   refusals(): string[];
   controlLists(): string[][];
 }
@@ -118,6 +120,9 @@ export function controlWorld(options: { scene?: ControlScene; movesOnTurn?: () =
       sendRaw: (text) => { link?.send('control', text); },
       move: (tokenId, x, y, sceneId = scene.broadcaster.currentProjection()?.sceneId ?? 'none') => {
         link?.send('control', encodeControl({ v: 1, type: 'token-move', sceneId, tokenId, x, y }));
+      },
+      drag: (tokenId, x, y, phase, sceneId = scene.broadcaster.currentProjection()?.sceneId ?? 'none') => {
+        link?.send('control', encodeControl({ v: 1, type: 'token-drag', sceneId, tokenId, x, y, phase }));
       },
       refusals: () => received.flatMap((message) => (message.type === 'token-move-refused' ? [message.tokenId] : [])),
       controlLists: () => received.flatMap((message) => (message.type === 'token-control' ? [message.tokenIds] : [])),

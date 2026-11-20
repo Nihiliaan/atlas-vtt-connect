@@ -48,6 +48,7 @@ export async function remoteSceneSetup(options: RemoteSceneSetupOptions = {}) {
     reconnect: vi.fn(() => null),
     sendDiceRoll: vi.fn((): boolean => true),
     sendTokenMove: vi.fn((): boolean => true),
+    sendTokenDrag: vi.fn((): boolean => true),
     sendLaser: vi.fn((): boolean => true),
     leave: vi.fn(),
   };

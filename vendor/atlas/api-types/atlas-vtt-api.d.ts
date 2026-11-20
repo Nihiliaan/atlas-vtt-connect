@@ -1263,6 +1263,14 @@ export declare interface RemoteView {
     cancelDrag(): void;
     /** The player let go of a token they may move, at the snapped drop point. The token goes back until the scene moves it. */
     onTokenDrop(listener: (move: TokenMove) => void): Disposer;
+    /**
+     * Every move of a drag in progress, at the pointer's own rate (about 30 a second): the owner follows the drag
+     * live (`TokensApi.drag`, local superset). Absent from an older Atlas; a listener runs guarded and is dropped
+     * when the view closes.
+     */
+    onTokenDragMove?(listener: (move: TokenMove) => void): Disposer;
+    /** A drag in progress ended without a drop (a remote drag is one token at a time): the token goes back where the scene has it. Absent from an older Atlas. */
+    onTokenDragCancel?(listener: () => void): Disposer;
     /** The player moved the camera (`byUser`), or Fit map ran; lets the extension stop following the GM. */
     onCameraMoved(listener: (byUser: boolean) => void): Disposer;
     /**
@@ -1697,7 +1705,21 @@ export declare interface TokensApi {
      * not give one). A token named twice moves to its last position. Throws when `moves` is not a list or `options` is malformed.
      */
     move(viewId: ViewId, moves: readonly TokenMove[], options?: TokenMoveOptions): TokenMoveResult;
+    /**
+     * Local superset (native lighting's live drag follow, recorded as a deviation): follows one player's drag of a
+     * token live on the GM's map, as the GM's own drag runs — `start` takes the token (refused while the GM holds
+     * one), `move` carries it towards the point (wall-stopped on a lit scene), `end` puts it down as a GM drop
+     * would (snapped, stacked, committed) and `cancel` puts it back where it was taken from. The whole drag is one
+     * undo step. Throws when any argument is malformed; semantic refusals read `ok: false` with a `reason`.
+     */
+    drag?(viewId: ViewId, tokenId: string, x: number, y: number, phase: TokenDragPhase): TokenDragResult;
 }
+
+/** The phases of a player's drag the GM follows. */
+export declare type TokenDragPhase = 'start' | 'move' | 'end' | 'cancel';
+
+/** Whether the phase was written; a refusal says nothing about other tokens. */
+export declare type TokenDragResult = { readonly ok: true } | { readonly ok: false; readonly reason: 'not-loaded' | 'unknown-token' | 'hidden' | 'held' | 'invalid-position' | 'no-place' | 'foreign' };
 
 /** One sense of a token, by the id of its definition. */
 declare interface TokenSense {

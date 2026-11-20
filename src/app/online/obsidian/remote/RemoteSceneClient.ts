@@ -25,7 +25,7 @@ import { RemoteTokenMoves } from './remoteTokenMoves';
 import { sameValue } from '../../scene/sceneDiff';
 import { RemoteSceneMemo, remotePlayerState } from './toRemoteScene';
 
-export type RemoteSceneService = Pick<OnlineJoinService, 'attach' | 'images' | 'reconnect' | 'sendDiceRoll' | 'sendTokenMove' | 'sendLaser' | 'leave'>;
+export type RemoteSceneService = Pick<OnlineJoinService, 'attach' | 'images' | 'reconnect' | 'sendDiceRoll' | 'sendTokenMove' | 'sendTokenDrag' | 'sendLaser' | 'leave'>;
 
 export const RECONNECT_LABEL = 'Reconnect';
 /** The status bar's second button (API 1.15 `actions`): opens Shared with me, as the fork's bar did. */
@@ -90,6 +90,8 @@ export class RemoteSceneClient implements OnlineSceneSink {
   private shown: PlayerScene | null = null;
   /** The scene's raw lighting inputs, scoped to the scene they name: used only while that scene is shown. */
   private nativeLighting: { sceneId: string; lighting: PlayerNativeLighting | null } | null = null;
+  /** The drags being followed (`token-drag`): the first move of one is sent as its start. */
+  private readonly liveDrags = new Set<string>();
   private controlled: readonly string[] = [];
   /** The player state Atlas has: the same again is not sent, so Atlas's initiative list keeps its element and scroll. */
   private sentPlayer: RemotePlayerState | null = null;
@@ -120,6 +122,9 @@ export class RemoteSceneClient implements OnlineSceneSink {
     }) : null;
     this.stops.push(
       view.onTokenDrop((move) => { if (!this.disposed) this.moves.drop(move.tokenId, move.x, move.y); }),
+      // The GM follows the drag live (`token-drag`): the first move is its start, the drop is the move above.
+      ...(view.onTokenDragMove ? [view.onTokenDragMove((move) => { if (!this.disposed) this.dragMove(move); })] : []),
+      ...(view.onTokenDragCancel ? [view.onTokenDragCancel(() => { if (!this.disposed) this.dragCancel(); })] : []),
       view.onRoll((dice, modifier) => this.roll(dice, modifier)),
       // API 1.15; an older Atlas has no `onStatusAction` and the bar shows only Reconnect.
       ...(view.onStatusAction ? [view.onStatusAction((id) => { if (!this.disposed && id === SHARED_ACTION_ID) options.openShared?.(); })] : []),
@@ -181,7 +186,27 @@ export class RemoteSceneClient implements OnlineSceneSink {
   }
 
   moveRefused(tokenId: string): void {
-    if (!this.disposed) this.moves.refused(tokenId);
+    if (!this.disposed) {
+      this.liveDrags.delete(tokenId);
+      this.moves.refused(tokenId);
+    }
+  }
+
+  /** One move of a drag in progress: its first is sent as the start of the follow (`token-drag`). */
+  private dragMove(move: { tokenId: string; x: number; y: number }): void {
+    const scene = this.shown;
+    if (!scene) return;
+    const phase = this.liveDrags.has(move.tokenId) ? 'move' as const : 'start' as const;
+    this.liveDrags.add(move.tokenId);
+    this.options.service.sendTokenDrag(move.tokenId, move.x, move.y, phase);
+  }
+
+  /** A drag ended without a drop: the GM puts the token back where it was taken from. */
+  private dragCancel(): void {
+    for (const tokenId of [...this.liveDrags]) {
+      this.liveDrags.delete(tokenId);
+      this.options.service.sendTokenDrag(tokenId, 0, 0, 'cancel');
+    }
   }
 
   /** The scene is paused (the GM is on another scene) or live again: the status bar says so while paused. */
