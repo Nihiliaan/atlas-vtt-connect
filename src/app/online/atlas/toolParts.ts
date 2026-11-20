@@ -77,7 +77,7 @@ export function laserRelayPart(lasers: LasersApi, settings: Pick<SettingsApi, 'g
 }
 
 /** Players' measurements and drag rulers, and the GM's own, relayed over Atlas's `measures` (this Atlas's superset). */
-export function marksRelayPart(measures: Pick<MeasuresApi, 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'>, settings: Pick<SettingsApi, 'get'>): NonNullable<OptionalParts['marks']> {
+export function marksRelayPart(measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt'>, settings: Pick<SettingsApi, 'get'>): NonNullable<OptionalParts['marks']> {
   return ({ session, projection, colors }) => new MarksRelay({
     session, projection, measures,
     ...(colors ? { colorOf: (playerId: string) => colors.colorOf(playerId) } : {}),

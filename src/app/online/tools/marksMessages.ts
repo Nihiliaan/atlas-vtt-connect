@@ -1,37 +1,26 @@
 /**
- * The transient marks' messages: measurements (`measure`) and drag rulers (`drag-ruler`). Their
- * types, limits and checks. Both ride unsequenced (`session.send`, like `laser`), so a page that
- * does not know them ignores them without a hole in its `seq` run, and nothing is stored.
+ * The tool-call events' messages (`tool-event`, `tool-resend`, `tool-restatement`). Their types,
+ * limits and checks. They ride unsequenced (`session.send`, like `laser`), so a page that does
+ * not know them ignores them without a hole in its `seq` run. An event is told once, when it
+ * happens; its place in its sender's run of numbers is what makes a lost one askable again.
+ * Nothing is stored anywhere but the relay's window of recent events, which serves the resends.
  */
 import { SCENE_RANGES } from '../scene/sceneLimits';
-import type { ScenePoint } from '../scene/sceneTypes';
 
-export const MEASURE_LIMITS = {
-  /** The most numbers (x, y pairs) one measurement carries: a ruler's start, corners and end. */
-  points: 64,
-  /** The most kept measurements one message carries (a player's; the GM keeps more of its own and sends none of them here). */
-  kept: 20,
-  /** A sender's own beat, whole sends a second (`RemoteMarksLink`'s throttle). */
-  senderPerSecond: 10,
-  /** A sender's messages relayed per second, twice the sender's beat. */
-  perSecond: 20,
-  /** The longest `span` a measurement message states, in ms (a live end held still is sent whole, not timed). */
-  maxSpanMs: 2000,
-  /** The most places one drag ruler carries: its start, waypoints and landing. */
-  dragPoints: 64,
+export const MARK_LIMITS = {
+  /** A sender's events the relay keeps for the resends, per sender. */
+  cachePerSender: 1000,
+  /** The most flat numbers (x, y pairs) one restated measurement carries. */
+  measurePoints: 128,
 } as const;
 
-const SHAPES = ['ruler', 'circle', 'cone', 'square', 'line'] as const;
-export type WireShape = (typeof SHAPES)[number];
+/** The shape a measurement is made with: a ruler is a path with corners, the others are areas. */
+export type WireShape = 'ruler' | 'circle' | 'cone' | 'square' | 'line';
 
-/**
- * One measurement in full: `pts` flat (x, y pairs, world pixels) — a ruler's start, corners and
- * end, two points at least; an area's origin and the end it was dragged to, two exactly. `width`
- * is a line's, in world pixels; a line that tells none is one cell wide. `free` is set on an area
- * that walls do not stop; any other is cut by the walls its reader knows of. `color`, `effect`
- * and `aura` are what only the GM's kept measurements have: the relay takes none of them from a
- * player, and a reader that does not know one does not look at it.
- */
+/** The kinds the Draw tool draws as. */
+export type WireDrawType = 'pen' | 'line' | 'rectangle' | 'circle';
+
+/** A measurement's own look, where it is not its sender's (what only the GM's kept ones have). */
 export interface WireMeasure {
   shape: WireShape;
   pts: readonly number[];
@@ -42,64 +31,109 @@ export interface WireMeasure {
   aura?: { token: string; reach: number };
 }
 
-/** A sender's measurements, whole each time: the one being drawn and the kept ones. */
-export interface WireMeasures {
-  live: WireMeasure | null;
-  kept: readonly WireMeasure[];
+/** The look a drawing under way is drawn with. */
+export interface WireDrawLook {
+  color: string;
+  width: number;
+  opacity?: number;
+  fill?: 'soft' | 'solid';
 }
 
-/** A drag ruler: where the drag began, each waypoint and the place it would land on, in world pixels. */
-export interface WireDrag {
-  /** Which drag it is (its token): a drag keeps its drawing while its key stays. */
-  key: string;
-  path: ReadonlyArray<ScenePoint>;
-  /** The token's size as Atlas stores it (1 is one cell). */
-  cells: number;
-  /** Whether the token snaps to the grid. */
-  snaps: boolean;
-}
+/**
+ * One tool call: a series opens with a start, runs through moves and waypoints, and closes with
+ * an end. The same `series` number names one sender's one continuous gesture from start to end; a
+ * new start of the same sender and the same kind abandons the series that was still open. A kept
+ * measurement outlives its series: told whole (`measure-keep`), removed by its series number.
+ * `clear` is the sender's everything going — told when they leave. Coordinates are the tool's own
+ * world-space working values, never raw input: no button, no modifier, no keyboard.
+ */
+export type ToolEvent =
+  | { k: 'measure-start'; series: number; shape: WireShape; x: number; y: number }
+  | { k: 'measure-move'; series: number; x: number; y: number }
+  | { k: 'measure-waypoint'; series: number; x: number; y: number }
+  | { k: 'measure-end'; series: number; x: number; y: number }
+  | { k: 'measure-keep'; series: number; measure: WireMeasure }
+  | { k: 'measure-remove'; series: number }
+  | { k: 'drag-start'; series: number; token: string; cells: number; snaps: boolean; x: number; y: number }
+  | { k: 'drag-move'; series: number; x: number; y: number }
+  | { k: 'drag-waypoint'; series: number; x: number; y: number }
+  | { k: 'drag-end'; series: number; x: number; y: number }
+  | { k: 'draw-start'; series: number; type: WireDrawType; look: WireDrawLook; x: number; y: number }
+  | { k: 'draw-move'; series: number; x: number; y: number }
+  | { k: 'draw-end'; series: number; x: number; y: number }
+  | { k: 'clear' };
 
+const SHAPES: readonly string[] = ['ruler', 'circle', 'cone', 'square', 'line'];
+const DRAW_TYPES: readonly string[] = ['pen', 'line', 'rectangle', 'circle'];
+const KINDS: readonly string[] = [
+  'measure-start', 'measure-move', 'measure-waypoint', 'measure-end', 'measure-keep', 'measure-remove',
+  'drag-start', 'drag-move', 'drag-waypoint', 'drag-end',
+  'draw-start', 'draw-move', 'draw-end', 'clear',
+];
 const COLOUR = /^#[0-9a-f]{6}$/i;
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isFields = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** At most `MEASURE_LIMITS.points` numbers, each within the scene's coordinate range. */
-export function isWirePoints(value: unknown, max: number): value is number[] {
-  const [min, maxRange] = SCENE_RANGES.coordinate;
-  const inRange = (number: unknown): boolean => isFiniteNumber(number) && number >= min && number <= maxRange;
-  return Array.isArray(value) && value.length <= max && value.length % 2 === 0 && value.every(inRange);
-}
+const inRange = (number: unknown): boolean => {
+  const [min, max] = SCENE_RANGES.coordinate;
+  return isFiniteNumber(number) && number >= min && number <= max;
+};
 
-/** One measurement as the message carries it; null for anything malformed. */
-export function isWireMeasure(value: unknown): value is WireMeasure {
+const isPoint = (value: unknown): boolean => isFields(value) && inRange(value.x) && inRange(value.y);
+
+/** A series number: a whole number from 1 on. */
+const isSeries = (value: unknown): boolean => isFiniteNumber(value) && value >= 1 && value % 1 === 0;
+
+/** One measurement as the events carry it; null for anything malformed. */
+function isWireMeasure(value: unknown): boolean {
   if (!isFields(value)) return false;
-  if (!SHAPES.includes(value.shape as WireShape) || !isWirePoints(value.pts, MEASURE_LIMITS.points)) return false;
-  const { shape, width, free, color, effect, aura } = value;
-  if (width !== undefined && !(isFiniteNumber(width) && width > 0)) return false;
-  if (free !== undefined && free !== true) return false;
-  if (color !== undefined && !(typeof color === 'string' && COLOUR.test(color))) return false;
-  if (effect !== undefined && typeof effect !== 'string') return false;
-  if (aura !== undefined) {
-    if (!isFields(aura) || typeof aura.token !== 'string' || aura.token.length === 0 || aura.token.length > 128) return false;
-    if (!isFiniteNumber(aura.reach) || aura.reach <= 0) return false;
+  if (!SHAPES.includes(value.shape as WireShape)) return false;
+  if (!Array.isArray(value.pts) || value.pts.length < 4 || value.pts.length % 2 !== 0
+    || value.pts.length > MARK_LIMITS.measurePoints * 2 || !value.pts.every(inRange)) return false;
+  if (value.width !== undefined && !(isFiniteNumber(value.width) && value.width > 0)) return false;
+  if (value.free !== undefined && value.free !== true) return false;
+  if (value.color !== undefined && !(typeof value.color === 'string' && COLOUR.test(value.color))) return false;
+  if (value.effect !== undefined && typeof value.effect !== 'string') return false;
+  if (value.aura !== undefined) {
+    if (!isFields(value.aura) || typeof value.aura.token !== 'string' || value.aura.token.length === 0 || value.aura.token.length > 128) return false;
+    if (!isFiniteNumber(value.aura.reach) || value.aura.reach <= 0) return false;
   }
-  void shape;
   return true;
 }
 
-/** A sender's measurements as the message carries them; false for anything malformed. */
-export function isWireMeasures(live: unknown, kept: unknown): boolean {
-  if (live !== null && !isWireMeasure(live)) return false;
-  return Array.isArray(kept) && kept.length <= MEASURE_LIMITS.kept && kept.every(isWireMeasure);
-}
-
-/** A drag ruler as the message carries it; null for anything malformed. */
-export function isWireDrag(value: unknown): value is WireDrag {
-  if (!isFields(value)) return false;
-  if (typeof value.key !== 'string' || value.key.length === 0 || value.key.length > 128) return false;
-  const [min, max] = SCENE_RANGES.coordinate;
-  const inRange = (number: unknown): boolean => isFiniteNumber(number) && number >= min && number <= max;
-  if (!Array.isArray(value.path) || value.path.length > MEASURE_LIMITS.dragPoints
-    || !value.path.every((point) => isFields(point) && inRange(point.x) && inRange(point.y))) return false;
-  return isFiniteNumber(value.cells) && value.cells > 0 && typeof value.snaps === 'boolean';
+/** One tool call as the message carries it; null for anything malformed. */
+export function isToolEvent(value: unknown): boolean {
+  if (!isFields(value) || !KINDS.includes(value.k as string)) return false;
+  switch (value.k) {
+    case 'measure-start':
+      return isSeries(value.series) && SHAPES.includes(value.shape as WireShape) && inRange(value.x) && inRange(value.y);
+    case 'drag-start':
+      return isSeries(value.series) && typeof value.token === 'string' && value.token.length > 0 && value.token.length <= 128
+        && isFiniteNumber(value.cells) && value.cells > 0 && typeof value.snaps === 'boolean' && inRange(value.x) && inRange(value.y);
+    case 'draw-start': {
+      if (!isSeries(value.series) || !DRAW_TYPES.includes(value.type as WireDrawType) || !inRange(value.x) || !inRange(value.y)) return false;
+      const look = value.look;
+      if (!isFields(look) || !(typeof look.color === 'string' && COLOUR.test(look.color))) return false;
+      if (!isFiniteNumber(look.width) || look.width < 0) return false;
+      if (look.opacity !== undefined && !(isFiniteNumber(look.opacity) && look.opacity > 0 && look.opacity <= 1)) return false;
+      return look.fill === undefined || look.fill === 'soft' || look.fill === 'solid';
+    }
+    case 'measure-keep':
+      return isSeries(value.series) && isWireMeasure(value.measure);
+    case 'measure-remove':
+      return isSeries(value.series);
+    case 'measure-move':
+    case 'measure-waypoint':
+    case 'measure-end':
+    case 'drag-move':
+    case 'drag-waypoint':
+    case 'drag-end':
+    case 'draw-move':
+    case 'draw-end':
+      return isSeries(value.series) && inRange(value.x) && inRange(value.y);
+    case 'clear':
+      return true;
+    default:
+      return false;
+  }
 }

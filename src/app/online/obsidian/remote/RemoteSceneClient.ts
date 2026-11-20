@@ -21,13 +21,13 @@ import { shownUrls } from '../objectUrlImages';
 import { RemoteFollower } from './remoteFollower';
 import { RemoteLaserLink } from './RemoteLaserLink';
 import { RemoteMarksLink } from './RemoteMarksLink';
-import type { WireDrag, WireMeasure } from '../../tools/marksMessages';
+import type { ToolEvent } from '../../tools/marksMessages';
 import { remoteToolbarItems } from './remoteToolbar';
 import { RemoteTokenMoves } from './remoteTokenMoves';
 import { sameValue } from '../../scene/sceneDiff';
 import { RemoteSceneMemo, remotePlayerState } from './toRemoteScene';
 
-export type RemoteSceneService = Pick<OnlineJoinService, 'attach' | 'images' | 'reconnect' | 'sendDiceRoll' | 'sendTokenMove' | 'sendTokenDrag' | 'sendLaser' | 'sendMeasure' | 'sendDragRuler' | 'leave'>;
+export type RemoteSceneService = Pick<OnlineJoinService, 'attach' | 'images' | 'reconnect' | 'sendDiceRoll' | 'sendTokenMove' | 'sendTokenDrag' | 'sendLaser' | 'sendToolEvent' | 'sendToolResend' | 'leave'>;
 
 export const RECONNECT_LABEL = 'Reconnect';
 /** The status bar's second button (API 1.15 `actions`): opens Shared with me, as the fork's bar did. */
@@ -53,8 +53,8 @@ export interface RemoteSceneClientOptions {
   service: RemoteSceneService;
   /** Atlas's lasers, when this Atlas has them: the player's laser is sent and others' drawn. */
   lasers?: Pick<LasersApi, 'onLocal' | 'show'> | null;
-  /** Atlas's `measures` (its superset), when it has them: the player's measurements and drag ruler are sent, others' drawn. */
-  measures?: Pick<MeasuresApi, 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'> | null;
+  /** Atlas's `measures` (its superset), when it has them: the player's tool calls are sent, others' put into the view's own tools. */
+  measures?: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'restate'> | null;
   /** Atlas's toolbar, when this Atlas has it: Follow GM and Fit map. */
   ui?: Pick<UiApi, 'addToolbarItem' | 'invalidate'> | null;
   /** Opens the Shared with me dialog; without it the status bar offers no such button. */
@@ -127,8 +127,8 @@ export class RemoteSceneClient implements OnlineSceneSink {
     }) : null;
     this.marksLink = options.measures ? new RemoteMarksLink({
       measures: options.measures, viewId: view.viewId,
-      sendMeasures: (measures) => service.sendMeasure(measures),
-      sendDragRuler: (drag) => service.sendDragRuler(drag),
+      sendEvent: (seq, ev) => service.sendToolEvent(seq, ev),
+      sendResend: (from, after) => service.sendToolResend(from, after),
     }) : null;
     this.stops.push(
       view.onTokenDrop((move) => { if (!this.disposed) this.moves.drop(move.tokenId, move.x, move.y); }),
@@ -251,16 +251,17 @@ export class RemoteSceneClient implements OnlineSceneSink {
     this.laserLink?.show(laser, this.state?.players.map((player) => player.playerId) ?? []);
   }
 
-  /** Someone else's measurements: shown when they are on the scene this view shows. */
-  measure(measure: { from: string; sceneId: string; live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number; color?: string }): void {
-    if (this.disposed || measure.sceneId !== this.shown?.sceneId) return;
-    this.marksLink?.measure(measure, this.state?.players.map((player) => player.playerId) ?? []);
+  /** Someone else's tool call: put into the view's own tools when it is on the scene this view shows. */
+  toolEvent(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void {
+    if (this.disposed) return;
+    this.marksLink?.scene(this.shown?.sceneId ?? null);
+    this.marksLink?.event(event);
   }
 
-  /** Someone else's drag ruler: shown when it is on the scene this view shows. */
-  dragRuler(ruler: { from: string; sceneId: string; drag: WireDrag }): void {
-    if (this.disposed || ruler.sceneId !== this.shown?.sceneId) return;
-    this.marksLink?.dragRuler(ruler);
+  /** The GM asks for this player's tool calls as they stand now. */
+  toolRestatement(): void {
+    if (this.disposed) return;
+    this.marksLink?.restatement('gm');
   }
 
   /** Images arrive chunk by chunk: the view follows at most once a frame. */

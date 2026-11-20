@@ -18,8 +18,8 @@ import { isPinNote, type PinNote } from './tools/pinNotes';
 import { isMapTemplates, isTemplateDraft, isTemplateId, type MapTemplate, type TemplateShape } from './tools/templates';
 import { isMapSpells, isSpell, isSpellId, isSpellRequests, isSpellWordsList, type MapSpell, type Spell, type SpellRequest, type SpellWords } from './tools/spells';
 import { cleanLoggedEntries, isDiceLogEntries, isDiceModifier, isDiceSelection, isLaserColor, isLaserPoints, isLaserTimes, isOfferedDiceRules, isPhysicalRoll, type DiceLogEntry, type OfferedDiceRules, type PhysicalDie } from './tools/toolMessages';
-import type { WireDrag, WireMeasure } from './tools/marksMessages';
-import { MEASURE_LIMITS, isWireDrag, isWireMeasures } from './tools/marksMessages';
+import type { ToolEvent } from './tools/marksMessages';
+import { isToolEvent } from './tools/marksMessages';
 export const PROTOCOL_VERSION = 1;
 export const MAX_CONTROL_MESSAGE_BYTES = 256 * 1024;
 /** The phases of a `token-drag` message: the drop is `token-move`'s, not one of these. */
@@ -139,19 +139,17 @@ export type ControlMessage =
    */
   | { v: 1; type: 'laser'; sceneId: string; points: ScenePoint[]; lifted: boolean; dt?: number[]; color?: string; from?: string; size?: number }
   /**
-   * A sender's measurements, whole each time: the one being drawn and the kept ones (`tools/marksMessages.ts`).
-   * Players send it without `from`; the GM relays it with `from`, the sender's session id (`gm` for the GM's own)
-   * and their colour. `span` times the end of `live`: the milliseconds since the sender's last message, so a reader
-   * moves the end as it was dragged. Unsequenced, like `laser`: an older page that ignores it sees no gap in its
-   * `seq` run. Nothing is stored.
+   * One tool call of a scene (`tools/marksMessages.ts`): a measurement, a drag ruler or a drawing
+   * under way, told once when it happens, with its place in its sender's run of numbers (`seq`).
+   * Players send it without `from`; the GM relays it with `from`, the sender's session id (`gm` for
+   * the GM's own), and their colour. Unsequenced, like `laser`: an older page that ignores it sees
+   * no gap in its `seq` run. Nothing is stored but the relay's window of recent events.
    */
-  | { v: 1; type: 'measure'; sceneId: string; live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number; from?: string; color?: string }
-  /**
-   * A drag ruler while a token is dragged: where the drag began, each waypoint and the landing (`WireDrag`), or an
-   * empty `path` once the drag is done. Players send it without `from`; the GM relays it with `from`, and broadcasts
-   * its own the same way. Unsequenced, like `laser`. Nothing is stored.
-   */
-  | { v: 1; type: 'drag-ruler'; sceneId: string; drag: WireDrag; from?: string }
+  | { v: 1; type: 'tool-event'; sceneId: string; seq: number; ev: ToolEvent; from?: string; color?: string }
+  /** Player to GM: a run of numbers of someone's events was broken; the GM serves what it still has, and asks the sender to restate when its window no longer reaches. */
+  | { v: 1; type: 'tool-resend'; from: string; after: number }
+  /** GM to one sender: a reader's window no longer reaches; say your tool calls as they stand now. */
+  | { v: 1; type: 'tool-restatement'; after: number }
   /** GM to one player: the tokens they control, with exact numbers and stat block (`tools/sheets.ts`); never to anyone else. */
   | { v: 1; type: 'token-sheets'; entries: TokenSheet[] }
   /** Player to GM: a roll from their own sheet, by where it is on it; the GM finds the formula on its own copy. */
@@ -193,7 +191,7 @@ export type ControlMessage =
 
 /** What an admitted player may send besides `ping`, `pong` and `bye`; the GM drops every other type from a player. */
 export const PLAYER_MESSAGE_TYPES: ReadonlySet<ControlMessage['type']> = new Set<ControlMessage['type']>([
-  'scene-resync', 'token-move', 'token-drag', 'dice-roll', 'dice-result', 'laser', 'measure', 'drag-ruler', 'sheet-roll', 'map-ping', 'map-template', 'note-request', 'board-request', 'ar-view', 'ar-survey', 'map-spell', 'player-color',
+  'scene-resync', 'token-move', 'token-drag', 'dice-roll', 'dice-result', 'laser', 'tool-event', 'tool-resend', 'sheet-roll', 'map-ping', 'map-template', 'note-request', 'board-request', 'ar-view', 'ar-survey', 'map-spell', 'player-color',
 ]);
 
 export type Decoded =
@@ -259,10 +257,10 @@ const VALIDATORS: Record<ControlMessage['type'], (m: Fields) => boolean> = {
     && isLaserTimes(m.dt, m.points) && (m.color === undefined || isLaserColor(m.color)) && (m.from === undefined || isSceneId(m.from))
     // Atlas's laser size, 8 to 100; an older page sends none and is drawn at the default.
     && (m.size === undefined || (isNumber(m.size) && m.size >= 8 && m.size <= 100)),
-  measure: (m) => isSceneId(m.sceneId) && isWireMeasures(m.live, m.kept)
-    && (m.span === undefined || (isNumber(m.span) && m.span >= 0 && m.span <= MEASURE_LIMITS.maxSpanMs))
+  'tool-event': (m) => isSceneId(m.sceneId) && isToolEvent(m.ev) && isNumber(m.seq) && m.seq >= 1
     && (m.from === undefined || isSceneId(m.from)) && (m.color === undefined || isLaserColor(m.color)),
-  'drag-ruler': (m) => isSceneId(m.sceneId) && isWireDrag(m.drag) && (m.from === undefined || isSceneId(m.from)),
+  'tool-resend': (m) => isSceneId(m.from) && isNumber(m.after) && m.after >= 0,
+  'tool-restatement': (m) => isNumber(m.after) && m.after >= 0,
   'token-sheets': (m) => isTokenSheets(m.entries),
   'sheet-roll': (m) => isSceneId(m.tokenId) && isSheetRollRef(m.roll),
   'map-template': (m) => isSceneId(m.sceneId) && [m.add, m.remove, m.clear].filter((part) => part !== undefined).length === 1

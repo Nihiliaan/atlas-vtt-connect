@@ -11,7 +11,7 @@ import { INCOMPLETE_LINK_TEXT, NAME_PROBLEM_TEXT } from '../page/pageScreen';
 import type { SceneCamera } from '../scene/sceneCamera';
 import type { PlayerNativeLighting, PlayerScene } from '../scene/sceneTypes';
 import type { DiceLogEntry, PlayerLaser } from '../tools/toolMessages';
-import type { WireDrag, WireMeasure } from '../tools/marksMessages';
+import type { ToolEvent } from '../tools/marksMessages';
 
 /** What the scene tab takes from the joined session. */
 export interface OnlineSceneSink {
@@ -31,10 +31,10 @@ export interface OnlineSceneSink {
   /** A roll this player made just now (`mine`), after the log that lists it: shown as the player's own result. */
   ownRoll(entry: DiceLogEntry): void;
   laser(laser: PlayerLaser): void;
-  /** Someone else's measurements, whole each time; a view that draws none leaves it out. */
-  measure?(measure: { from: string; sceneId: string; live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number; color?: string }): void;
-  /** Someone else's drag ruler; an empty `path` says it is done; a view that draws none leaves it out. */
-  dragRuler?(ruler: { from: string; sceneId: string; drag: WireDrag }): void;
+  /** Someone else's tool call, at its place in their run of numbers; a view that draws none leaves it out. */
+  toolEvent?(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void;
+  /** The GM asks for this player's tool calls as they stand now; a view without the measures leaves it out. */
+  toolRestatement?(): void;
   /** The sheets of the tokens this player controls; a view that shows none leaves it out. */
   sheets?(entries: readonly TokenSheet[]): void;
   /** Every lasting template on the scene `sceneId`; a view that shows none leaves it out. */

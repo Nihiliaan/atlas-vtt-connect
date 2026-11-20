@@ -11,7 +11,7 @@ import type { SceneCamera } from './scene/sceneCamera';
 import type { TokenDragWirePhase } from './protocol';
 import type { PlayerNativeLighting, PlayerScene, ScenePoint } from './scene/sceneTypes';
 import type { DiceLogEntry, OfferedDiceRules, PhysicalRoll, PlayerLaser } from './tools/toolMessages';
-import type { WireDrag, WireMeasure } from './tools/marksMessages';
+import type { ToolEvent } from './tools/marksMessages';
 import type { AdvantageSide, SheetRollRef, TokenSheet } from './tools/sheets';
 import type { PinNoteAnswer } from './tools/pinNotes';
 import type { PlayerPing } from './tools/pings';
@@ -83,10 +83,10 @@ export interface PlayerSessionOptions {
   onDiceLog?(entries: readonly DiceLogEntry[], replay: boolean): void;
   /** Someone else's laser: its new points, for the scene `sceneId`. */
   onLaser?(laser: PlayerLaser): void;
-  /** Someone else's measurements, whole each time, for the scene `sceneId`. */
-  onMeasure?(measure: { from: string; sceneId: string; live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number; color?: string }): void;
-  /** Someone else's drag ruler, for the scene `sceneId`; an empty `path` says it is done. */
-  onDragRuler?(ruler: { from: string; sceneId: string; drag: WireDrag }): void;
+  /** Someone else's tool call, at its place in their run of numbers, for the scene `sceneId`. */
+  onToolEvent?(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void;
+  /** The GM asks this player to say their tool calls as they stand now (a reader's window no longer reached). */
+  onToolRestatement?(): void;
   /** The sheets of the tokens this player controls (`token-sheets`): their exact numbers and stat blocks. */
   onSheets?(entries: readonly TokenSheet[]): void;
   /** Someone else's ping, for the scene `sceneId`. */
@@ -262,23 +262,18 @@ export class PlayerSession {
     return true;
   }
 
-  /** Sends this player's measurements for the scene they have, whole each time; false when it cannot go. */
-  sendMeasure(measures: { live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number }): boolean {
+  /** Sends one of this player's tool calls for the scene they have, at its place in their run; false when it cannot go. */
+  sendToolEvent(seq: number, ev: ToolEvent): boolean {
     const scene = this.inbox.scene;
     if (this.finished || this.state.status !== 'admitted' || !this.link || !scene) return false;
-    this.link.send('control', encodeControl({
-      v: 1, type: 'measure', sceneId: scene.sceneId, live: measures.live, kept: [...measures.kept], ...(measures.span !== undefined ? { span: measures.span } : {}),
-    }));
+    this.link.send('control', encodeControl({ v: 1, type: 'tool-event', sceneId: scene.sceneId, seq, ev }));
     return true;
   }
 
-  /** Sends this player's drag ruler for the scene they have; false when it cannot go. */
-  sendDragRuler(drag: WireDrag): boolean {
-    const scene = this.inbox.scene;
-    if (this.finished || this.state.status !== 'admitted' || !this.link || !scene) return false;
-    this.link.send('control', encodeControl({
-      v: 1, type: 'drag-ruler', sceneId: scene.sceneId, drag: { key: drag.key, path: drag.path.map(({ x, y }) => ({ x, y })), cells: drag.cells, snaps: drag.snaps },
-    }));
+  /** Asks the GM for someone's events after a number of their run; false when it cannot go. */
+  sendToolResend(from: string, after: number): boolean {
+    if (this.finished || this.state.status !== 'admitted' || !this.link) return false;
+    this.link.send('control', encodeControl({ v: 1, type: 'tool-resend', from, after }));
     return true;
   }
 
@@ -440,20 +435,17 @@ export class PlayerSession {
           });
         }
         break;
-      case 'measure':
+      case 'tool-event':
         // Only the GM's relays carry `from`.
         if (message.from !== undefined) {
-          this.options.onMeasure?.({
-            from: message.from, sceneId: message.sceneId, live: message.live, kept: message.kept,
-            ...(message.span !== undefined ? { span: message.span } : {}), ...(message.color ? { color: message.color } : {}),
+          this.options.onToolEvent?.({
+            from: message.from, sceneId: message.sceneId, seq: message.seq, ev: message.ev,
+            ...(message.color ? { color: message.color } : {}),
           });
         }
         break;
-      case 'drag-ruler':
-        // Only the GM's relays carry `from`.
-        if (message.from !== undefined) {
-          this.options.onDragRuler?.({ from: message.from, sceneId: message.sceneId, drag: message.drag });
-        }
+      case 'tool-restatement':
+        this.options.onToolRestatement?.();
         break;
       default:
         break;

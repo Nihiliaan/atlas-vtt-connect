@@ -63,14 +63,14 @@ interface Connection {
 }
 
 /** A test-only Atlas: the API as Connect sees it, with the documented edge cases (Appendix A). */
-/** A measures namespace that records what it is asked to show; `onLocal` tells nothing, `onLocalDrag` never fires. */
-function fakeMeasuresApi(): Pick<AtlasExtension['measures'], 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'> {
-  const shown: unknown[] = [];
+/** A measures namespace that records what it is asked to apply; `onLocal` tells nothing, and never interrupts or restates. */
+function fakeMeasuresApi(): Pick<AtlasExtension['measures'], 'onLocal' | 'apply' | 'interrupt' | 'restate'> {
+  const applied: unknown[] = [];
   return {
     onLocal: () => () => undefined,
-    show: (_viewId, measures) => { shown.push(measures); },
-    onLocalDrag: () => () => undefined,
-    showDrags: (_viewId, drags) => { shown.push(drags); },
+    apply: (_viewId, sender, _color, ev) => { applied.push({ sender, ev }); },
+    interrupt: () => undefined,
+    restate: () => undefined,
   };
 }
 

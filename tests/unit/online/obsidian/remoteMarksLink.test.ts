@@ -1,85 +1,79 @@
+/**
+ * The tool-call link of a remote view: the player's own events out at their place in their run,
+ * other people's in at the next number of theirs, a broken run asking and holding, and the scene
+ * being another letting every open series go.
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteMarksLink } from '../../../../src/app/online/obsidian/remote/RemoteMarksLink';
 import type { MeasuresApi, ViewId } from '@atlas-vtt/api-types';
-import type { WireDrag, WireMeasure } from '../../../../src/app/online/tools/marksMessages';
+import type { ToolEvent } from '../../../../src/app/online/tools/marksMessages';
 
-const ruler = (pts: number[]): WireMeasure => ({ shape: 'ruler', pts });
-const drag = (path: Array<{ x: number; y: number }>): WireDrag => ({ key: 'token-1', path, cells: 1, snaps: true });
+const start = (series: number, x: number, y: number): ToolEvent => ({ k: 'measure-start', series, shape: 'ruler', x, y });
+const move = (series: number, x: number, y: number): ToolEvent => ({ k: 'measure-move', series, x, y });
 
-describe('RemoteMarksLink', () => {
+describe('RemoteMarksLink - tool calls at their place in their run', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  type Shown = Array<Parameters<MeasuresApi['show']>[1]>;
-  type DragsShown = Array<Parameters<MeasuresApi['showDrags']>[1]>;
-
   function link() {
-    const sent: Array<{ live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number }> = [];
-    const dragsSent: WireDrag[] = [];
-    const shown: Shown = [];
-    const dragsShown: DragsShown = [];
-    const marks: Pick<MeasuresApi, 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'> = {
-      onLocal: (_viewId: ViewId, listener) => { localListener = listener; return () => { localListener = null; }; },
-      onLocalDrag: (_viewId: ViewId, listener) => { dragListener = listener; return () => { dragListener = null; }; },
-      show: (_viewId: ViewId, measures) => shown.push(measures),
-      showDrags: (_viewId: ViewId, drags) => dragsShown.push(drags),
+    const sent: Array<{ seq: number; ev: ToolEvent }> = [];
+    const resends: Array<{ from: string; after: number }> = [];
+    const applied: Array<{ sender: string; ev: ToolEvent }> = [];
+    const interrupts: number[] = [];
+    const restates: number[] = [];
+    let localListener: ((ev: ToolEvent) => void) | null = null;
+    const measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'restate'> = {
+      onLocal: (_viewId: ViewId, tell) => { localListener = tell; return () => { localListener = null; }; },
+      apply: (_viewId: ViewId, sender, _color, ev) => applied.push({ sender, ev }),
+      interrupt: () => interrupts.push(interrupts.length + 1),
+      restate: () => restates.push(restates.length + 1),
     };
-    let localListener: ((measures: { live: WireMeasure | null; kept: readonly WireMeasure[] }) => void) | null = null;
-    let dragListener: ((drag: WireDrag | null) => void) | null = null;
     const remote = new RemoteMarksLink({
-      measures: marks, viewId: 'view-1',
-      sendMeasures: (measures) => { sent.push(measures); return true; },
-      sendDragRuler: (told) => { dragsSent.push(told); return true; },
-      clock: () => 0,
+      measures, viewId: 'view-1',
+      sendEvent: (seq, ev) => { sent.push({ seq, ev }); return true; },
+      sendResend: (from, after) => { resends.push({ from, after }); return true; },
     });
     return {
-      remote, sent, dragsSent, shown, dragsShown,
-      hear: (measures: { live: WireMeasure | null; kept: readonly WireMeasure[] }): void => localListener?.(measures),
-      hearDrag: (told: WireDrag | null): void => dragListener?.(told),
-      measure: (given: Parameters<RemoteMarksLink['measure']>[0], order?: readonly string[]): void => remote.measure(given, order ?? []),
-      dragRuler: (given: Parameters<RemoteMarksLink['dragRuler']>[0]): void => remote.dragRuler(given),
+      remote, sent, resends, applied, interrupts, restates,
+      hear: (ev: ToolEvent): void => localListener?.(ev),
+      scene: (sceneId: string | null): void => remote.scene(sceneId),
+      event: (message: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void => remote.event(message),
     };
   }
 
-  it('sends the view\'s own measurements whole on its beat, and the drag ruler as it changes', () => {
+  it("the view's own tool calls go out once each, at their place in the run", () => {
     const l = link();
-    l.hear({ live: ruler([0, 0, 1, 1]), kept: [] });
-    expect(l.sent).toEqual([{ kept: [], live: ruler([0, 0, 1, 1]) }]);
-    l.hearDrag(drag([{ x: 0, y: 0 }, { x: 4, y: 4 }]));
-    expect(l.dragsSent).toEqual([drag([{ x: 0, y: 0 }, { x: 4, y: 4 }])]);
+    l.hear(start(1, 0, 0));
+    l.hear(move(1, 1, 1));
+    expect(l.sent.map((told) => told.seq)).toEqual([1, 2]);
+    expect(l.sent.at(-1)?.ev).toEqual(move(1, 1, 1));
   });
 
-  it('tells the drag is done once with no path, when the view says the drag ended', () => {
+  it("other people's events go in at the next number of their run; a stale one is dropped", () => {
     const l = link();
-    l.hearDrag(drag([{ x: 0, y: 0 }, { x: 4, y: 4 }]));
-    l.hearDrag(null);
-    expect(l.dragsSent.at(-1)).toEqual({ key: 'token-1', path: [], cells: 1, snaps: true });
-    // Nothing before a drag was ever heard.
-    const fresh = link();
-    fresh.hearDrag(null);
-    expect(fresh.dragsSent).toEqual([]);
+    l.scene('scene-1');
+    expect(l.interrupts).toHaveLength(1);
+    l.event({ from: 'p1', sceneId: 'scene-1', seq: 1, ev: start(1, 0, 0) });
+    l.event({ from: 'p1', sceneId: 'scene-1', seq: 3, ev: move(1, 5, 5) });
+    // 3 arrived ahead of 2: it is held, and 2 is asked for.
+    expect(l.applied.map((told) => told.ev)).toEqual([start(1, 0, 0)]);
+    expect(l.resends).toEqual([{ from: 'p1', after: 1 }]);
+    l.event({ from: 'p1', sceneId: 'scene-1', seq: 2, ev: move(1, 3, 3) });
+    // The gap served: what was held goes in order.
+    expect(l.applied.map((told) => told.ev)).toEqual([start(1, 0, 0), move(1, 3, 3), move(1, 5, 5)]);
+    l.event({ from: 'p1', sceneId: 'scene-1', seq: 2, ev: move(1, 9, 9) });
+    expect(l.applied).toHaveLength(3);
   });
 
-  it('shows every sender\'s last word at once, and lets a done drag go', () => {
+  it("a run broken past holding is restated; the scene being another lets the open series go", () => {
     const l = link();
-    l.measure({ from: 'p1', sceneId: 's', live: ruler([0, 0, 1, 1]), kept: [] }, ['p1', 'p2']);
-    l.measure({ from: 'p2', sceneId: 's', live: null, kept: [ruler([2, 2, 3, 3])] }, ['p1', 'p2']);
-    expect(l.shown.at(-1)).toHaveLength(2);
-    expect(l.shown.at(-1)?.map((entry) => entry.who)).toEqual(['p1', 'p2']);
-    // A sender's colour the GM gave stands; one without takes their place's.
-    expect(l.shown.at(-1)?.at(0)?.color).toMatch(/^#[0-9a-f]{6}$/i);
-    l.dragRuler({ from: 'p2', sceneId: 's', drag: drag([{ x: 1, y: 1 }]) });
-    expect(l.dragsShown.at(-1)).toEqual([drag([{ x: 1, y: 1 }])]);
-    l.dragRuler({ from: 'p2', sceneId: 's', drag: { key: 'token-1', path: [], cells: 1, snaps: true } });
-    expect(l.dragsShown.at(-1)).toEqual([]);
-  });
-
-  it('stops listening on dispose', () => {
-    const l = link();
-    l.remote.dispose();
-    l.hear({ live: ruler([0, 0, 1, 1]), kept: [] });
-    l.hearDrag(drag([{ x: 0, y: 0 }]));
-    expect(l.sent).toEqual([]);
-    expect(l.dragsSent).toEqual([]);
+    l.scene('scene-1');
+    l.event({ from: 'p1', sceneId: 'scene-1', seq: 5, ev: move(1, 1, 1) });
+    l.remote.restatement('gm');
+    expect(l.restates).toHaveLength(1);
+    l.scene('scene-2');
+    expect(l.interrupts).toHaveLength(2);
+    l.event({ from: 'p1', sceneId: 'scene-1', seq: 6, ev: move(1, 2, 2) });
+    expect(l.applied).toHaveLength(0);
   });
 });

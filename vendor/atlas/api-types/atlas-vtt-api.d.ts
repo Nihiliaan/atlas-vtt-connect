@@ -72,15 +72,20 @@ export declare interface AtlasEvents {
 }
 
 /**
- * Local superset (recorded as a deviation, like the lighting one): the measurements namespace of this
- * Atlas's own build, beyond the vendor's capabilities. Others' measurements and drag rulers are drawn
- * on a view's map (`show`, `showDrags`), and a view's own ones are handed on (`onLocal`,
- * `onLocalDrag`), in the wire's words below. A method on a viewId that names no open map view does
- * nothing, and the disposer it hands back cancels nothing.
+ * Local superset (recorded as a deviation, like the lighting one): the measures namespace of this
+ * Atlas's own build, beyond the vendor's capabilities. A view's own tool calls — measurements, the
+ * drag ruler, drawings under way — are handed on one event at a time (`onLocal`), and other
+ * people's tool calls are put into the view's own tools (`apply`). An event is one tool call: a
+ * series opens with a start, runs through moves and waypoints, and closes with an end; a drawing's
+ * events are the stroke under way alone (what it becomes travels with the scene), and a drag's are
+ * the ruler alone (the token itself travels with the scene and the drag the GM follows). A method
+ * on a viewId that names no open map view does nothing, and the disposer it hands back cancels
+ * nothing.
  */
+declare type WireShape = 'ruler' | 'circle' | 'cone' | 'square' | 'line';
+declare type WireDrawType = 'pen' | 'line' | 'rectangle' | 'circle';
 declare interface WireMeasure {
-    shape: 'ruler' | 'circle' | 'cone' | 'square' | 'line';
-    /** Flat x, y pairs, world pixels: a ruler's start, corners and end; an area's origin and end. */
+    shape: WireShape;
     pts: readonly number[];
     width?: number;
     free?: true;
@@ -88,33 +93,37 @@ declare interface WireMeasure {
     effect?: string;
     aura?: { token: string; reach: number };
 }
-
-declare interface SenderMeasures {
-    who: string;
-    color?: string;
-    /** Milliseconds the end of `live` moved since the sender's last message, so the end glides. */
-    span?: number;
-    live: WireMeasure | null;
-    kept: readonly WireMeasure[];
+declare interface WireDrawLook {
+    color: string;
+    width: number;
+    opacity?: number;
+    fill?: 'soft' | 'solid';
 }
-
-declare interface WireDrag {
-    /** Which drag it is (its token): a drag keeps its drawing while its key stays. */
-    key: string;
-    path: ReadonlyArray<{ readonly x: number; readonly y: number }>;
-    cells: number;
-    snaps: boolean;
-}
+declare type ToolEvent =
+    | { k: 'measure-start'; series: number; shape: WireShape; x: number; y: number }
+    | { k: 'measure-move'; series: number; x: number; y: number }
+    | { k: 'measure-waypoint'; series: number; x: number; y: number }
+    | { k: 'measure-end'; series: number; x: number; y: number }
+    | { k: 'measure-keep'; series: number; measure: WireMeasure }
+    | { k: 'measure-remove'; series: number }
+    | { k: 'drag-start'; series: number; token: string; cells: number; snaps: boolean; x: number; y: number }
+    | { k: 'drag-move'; series: number; x: number; y: number }
+    | { k: 'drag-waypoint'; series: number; x: number; y: number }
+    | { k: 'drag-end'; series: number; x: number; y: number }
+    | { k: 'draw-start'; series: number; type: WireDrawType; look: WireDrawLook; x: number; y: number }
+    | { k: 'draw-move'; series: number; x: number; y: number }
+    | { k: 'draw-end'; series: number; x: number; y: number }
+    | { k: 'clear' };
 
 export declare interface MeasuresApi {
-    /** The view's own measurements, as its measure tool makes them; a live one the GM keeps to themselves is never told. */
-    onLocal(viewId: ViewId, listener: (measures: { live: WireMeasure | null; kept: readonly WireMeasure[] }) => void): Disposer;
-    /** Draws the senders' measurements on the view's map, each in its sender's colour, areas cut by the view's own walls. */
-    show(viewId: ViewId, measures: readonly SenderMeasures[]): void;
-    /** The view's own drag ruler while a token is dragged, told as it changes; null once no drag is under way. */
-    onLocalDrag(viewId: ViewId, listener: (drag: WireDrag | null) => void): Disposer;
-    /** Draws the senders' drag rulers on the view's map, as Atlas draws its own. */
-    showDrags(viewId: ViewId, drags: readonly WireDrag[]): void;
+    /** The view's own tool calls, told one event at a time as they happen; what the GM keeps to themselves is never told. */
+    onLocal(viewId: ViewId, listener: (ev: ToolEvent) => void): Disposer;
+    /** Puts one of other people's tool calls into the view's own tools' rendering. */
+    apply(viewId: ViewId, sender: string, color: string | undefined, ev: ToolEvent): void;
+    /** The scene the view shows is another: every open series of the old one is let go; what was kept stays. */
+    interrupt(viewId: ViewId): void;
+    /** Says the view's own tool calls as they stand now, through the `onLocal` listeners. */
+    restate(viewId: ViewId): void;
 }
 
 export declare interface AtlasExtension {

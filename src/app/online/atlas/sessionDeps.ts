@@ -16,7 +16,7 @@ export interface OptionalNamespaces {
   lasers: LasersApi | null;
   lighting: LightingApi | null;
   /** Atlas's `measures` (this Atlas's superset): players' measurements and drag rulers relayed, the GM's own broadcast. */
-  measures: Pick<MeasuresApi, 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'> | null;
+  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt'> | null;
   tokens: TokensApi | null;
   /** Whether this Atlas has `scene-tabs` (API 1.17.0): the GM's tabs and which one is live, for a split party. */
   sceneTabs?: boolean;

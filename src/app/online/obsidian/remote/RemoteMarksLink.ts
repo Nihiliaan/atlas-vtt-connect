@@ -1,90 +1,86 @@
 /**
- * The marks of a remote view. The player's own: their measurements and drag ruler, heard where the
- * view makes them (`measures.onLocal`, `measures.onLocalDrag`), sent whole on the sender's beat,
- * with the time the end of the live one moved (`MeasureBatcher`'s `span`). Other people's, on the
- * scene the view shows: each sender's last word is kept, so the view is shown every sender's
- * measurements and drag rulers at once, in the colour the GM gave them (`measures.show`,
- * `measures.showDrags`).
+ * The tool-call events of a remote view. The player's own: heard where the view's tools make them
+ * (`measures.onLocal`), each told once, with its place in this player's run of numbers. Other
+ * people's: only at the next number of their run — a run broken asks the GM for what it missed
+ * (holding the events that arrived ahead of the gap until it is served), a stale one is dropped,
+ * and the scene the view shows being another lets every open series of the old one go.
  */
 import type { MeasuresApi, ViewId } from '@atlas-vtt/api-types';
-import { MeasureBatcher } from '../../tools/MeasureBatcher';
-import { laserColor } from '../../tools/laserColors';
-import type { WireDrag, WireMeasure } from '../../tools/marksMessages';
+import type { ToolEvent } from '../../tools/marksMessages';
 
 export interface RemoteMarksLinkOptions {
-  measures: Pick<MeasuresApi, 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'>;
+  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'restate'>;
   viewId: ViewId;
-  sendMeasures(measures: { live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number }): boolean;
-  sendDragRuler(drag: WireDrag): boolean;
-  /** Tests pass their own clock. */
-  clock?: () => number;
+  sendEvent(seq: number, ev: ToolEvent): boolean;
+  sendResend(from: string, after: number): boolean;
 }
 
 export class RemoteMarksLink {
-  private readonly batcher: MeasureBatcher;
   private readonly stops: Array<() => void> = [];
-  /** Every sender's measurements as they last stood, and every sender's drag, by session id. */
-  private readonly measuresOf = new Map<string, { live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number; color?: string }>();
-  private readonly dragsOf = new Map<string, WireDrag>();
+  /** This player's own run of numbers. */
+  private seq = 0;
+  /** The next number expected of each other sender, and the events that arrived ahead of a gap. */
+  private readonly expected = new Map<string, number>();
+  private readonly held = new Map<string, Array<{ seq: number; ev: ToolEvent }>>();
+  /** The scene the events belong to, as the view shows it now. */
+  private sceneId: string | null = null;
 
   constructor(private readonly options: RemoteMarksLinkOptions) {
-    this.batcher = new MeasureBatcher((measures, span) => { options.sendMeasures({ ...measures, ...(span !== undefined ? { span } : {}) }); }, options.clock);
-    this.stops.push(options.measures.onLocal(options.viewId, (measures) => this.batcher.give(measures)));
-    this.stops.push(options.measures.onLocalDrag(options.viewId, (drag) => {
-      if (drag === null) {
-        // A drag that is over is told once with no path, so every reader lets go of it.
-        const last = this.lastDrag;
-        this.lastDrag = null;
-        if (last) options.sendDragRuler({ key: last.key, path: [], cells: last.cells, snaps: last.snaps });
-        return;
-      }
-      this.lastDrag = drag;
-      options.sendDragRuler(drag);
+    this.stops.push(options.measures.onLocal(options.viewId, (ev) => {
+      options.sendEvent(++this.seq, ev);
     }));
   }
 
-  /** Someone else's measurements; `order` is the session's players, whose places decide the colours. */
-  measure(measure: { from: string; sceneId: string; live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number; color?: string }, order: readonly string[]): void {
-    this.measuresOf.set(measure.from, {
-      live: measure.live, kept: measure.kept,
-      ...(measure.span !== undefined ? { span: measure.span } : {}),
-      ...(measure.color !== undefined ? { color: measure.color } : {}),
-    });
-    this.show(order);
+  /** The scene the view shows is another: every open series of the old one is let go. */
+  scene(sceneId: string | null): void {
+    if (sceneId === this.sceneId) return;
+    this.sceneId = sceneId;
+    if (sceneId !== null) this.options.measures.interrupt(this.options.viewId);
   }
 
-  /** Someone else's drag ruler; an empty `path` says it is done. */
-  dragRuler(ruler: { from: string; sceneId: string; drag: WireDrag }): void {
-    if (ruler.drag.path.length === 0) this.dragsOf.delete(ruler.from);
-    else this.dragsOf.set(ruler.from, ruler.drag);
-    this.showDrags();
+  /** Someone else's event, at the next number of their run or not at all (yet). */
+  event(message: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void {
+    if (message.sceneId !== this.sceneId) return;
+    const from = message.from;
+    const next = this.expected.get(from) ?? 1;
+    if (message.seq < next) return; // A replay or a late straggler: what it said has been said.
+    if (message.seq > next) {
+      // The run broke: ask for the missing ones, and hold what arrived ahead of the gap.
+      this.options.sendResend(from, next - 1);
+      const held = this.held.get(from) ?? (this.held.set(from, []), this.held.get(from)!);
+      held.push({ seq: message.seq, ev: message.ev });
+      held.sort((a, b) => a.seq - b.seq);
+      return;
+    }
+    this.expected.set(from, message.seq + 1);
+    this.apply(from, message.color, message.ev);
+    // The gap may have been served: what was held, in order, goes now too.
+    const held = this.held.get(from);
+    while (held !== undefined && held.length > 0 && held[0]!.seq === this.expected.get(from)) {
+      const told = held.shift()!;
+      this.expected.set(from, told.seq + 1);
+      this.apply(from, message.color, told.ev);
+    }
+  }
+
+  /** The GM says a sender's tool calls as they stand now: whatever was held of theirs is let go. */
+  restatement(from: string): void {
+    this.held.delete(from);
+    this.expected.delete(from);
+    this.options.measures.restate(this.options.viewId);
+    void from;
   }
 
   dispose(): void {
     for (const stop of this.stops.splice(0)) stop();
-    this.batcher.dispose();
   }
 
-  private show(order: readonly string[]): void {
+  private apply(from: string, color: string | undefined, ev: ToolEvent): void {
     try {
-      this.options.measures.show(this.options.viewId, [...this.measuresOf.entries()].map(([who, told]) => ({
-        who, color: told.color ?? laserColor(who, order),
-        ...(told.span !== undefined ? { span: told.span } : {}), live: told.live, kept: told.kept,
-      })));
+      this.options.measures.apply(this.options.viewId, from, color, ev);
     } catch (error) {
       // A malformed message from the network is dropped: it must not stop the session's other messages.
-      console.error('[Atlas VTT Connect] Measurements could not be shown:', error);
+      console.error('[Atlas VTT Connect] A tool event could not be shown:', error);
     }
   }
-
-  private showDrags(): void {
-    try {
-      this.options.measures.showDrags(this.options.viewId, [...this.dragsOf.values()]);
-    } catch (error) {
-      console.error('[Atlas VTT Connect] Drag rulers could not be shown:', error);
-    }
-  }
-
-  /** The drag ruler last heard from this player's own view, so its end is told with a path. */
-  private lastDrag: WireDrag | null = null;
 }

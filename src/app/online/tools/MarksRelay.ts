@@ -1,12 +1,14 @@
 /**
- * Measurements and drag rulers in an online session, per scene (the laser's ruling, P6, again). A
- * player's `measure` or `drag-ruler` is accepted only for the scene the sender has, goes to the
- * other players of that scene with `from`, the sender's session id (anything the player put there
- * is ignored), and their colour, and shows in the GM's view while it shows that scene. The GM's
- * own measurements and drag ruler in that view go to the shown scene's players only, from `gm`.
- * A sender's measurements a message carries whole: what they show now replaces what they showed
- * before, so a reader keeps nothing of a sender who stops sending but their last word. More than
- * 20 messages a second from one player are dropped, and nothing is stored.
+ * Tool-call events in an online session, per scene (the laser's ruling, P6, again). A player's
+ * `tool-event` is accepted only for the scene the sender has, only at the next number of that
+ * sender's run (a stale one is dropped), and goes to the other players of that scene with `from`,
+ * the sender's session id (anything the player put there is ignored), and their colour — and into
+ * the GM's view while it shows that scene. The GM's own tool calls, heard where Atlas makes them,
+ * go out from `gm` the same way. Each sender's recent events are kept in a window, so a reader
+ * whose run broke asks (`tool-resend`) and is served from it; one whose break reaches past the
+ * window is told (`tool-restatement`) to say its tool calls as they stand now. A player gone has
+ * their everything told gone. More than 60 messages a second from one player are dropped, and
+ * nothing outlives the session.
  */
 import type { Disposer, MeasuresApi, ViewId } from '@atlas-vtt/api-types';
 import type { SessionHandler, SessionPlayer } from '../GmSession';
@@ -15,54 +17,39 @@ import { RateLimit } from '../rateLimit';
 import type { SceneSession } from '../scene/sceneSources';
 import type { SlotProjection } from '../scene/slotViews';
 import { GM_LASER_ID, laserColor } from './laserColors';
-import { MEASURE_LIMITS } from './marksMessages';
+import { MARK_LIMITS } from './marksMessages';
+import type { ToolEvent } from './marksMessages';
 import { isLaserColor } from './toolMessages';
-import type { WireDrag, WireMeasure } from './marksMessages';
-import { MeasureBatcher } from './MeasureBatcher';
 
 export interface MarksRelayOptions {
   session: SceneSession;
   /** A player's colour (their pick); their place's without it. */
   colorOf?(playerId: string): string;
-  /** Each player's scene, and the one the GM's view shows: marks of any other are dropped. */
+  /** Each player's scene, and the one the GM's view shows: events of any other are dropped. */
   projection: Pick<SlotProjection, 'slotOf' | 'audience' | 'shownSlot' | 'shownSnapshot' | 'onSlotChange'>;
-  /** The GM's own marks heard in its view, and other people's shown in it (`MeasuresApi`). */
-  measures: Pick<MeasuresApi, 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'>;
+  /** The GM's own tool calls heard in its view, and other people's put into it (`MeasuresApi`). */
+  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt'>;
   /** The GM's colour in Atlas, read for every message so a change applies from the next one. */
   gmColor?: () => string;
 }
 
-/** The GM's marks on one scene: heard in its view, batched for its players only. */
-interface GmMarks {
+/** One sender's run: the last number told, and the recent events, oldest first. */
+interface SenderRun {
   sceneId: string;
-  viewId: ViewId;
-  measures: MeasureBatcher;
-  stop: Disposer;
-}
-
-/** One sender's measurements as they last stood, and the scene they stand on. */
-interface SenderMeasures {
-  sceneId: string;
-  live: WireMeasure | null;
-  kept: WireMeasure[];
-  span?: number;
-}
-
-/** One sender's drag as it last stood, and the scene it stands on. */
-interface SenderDrag {
-  sceneId: string;
-  drag: WireDrag;
+  lastSeq: number;
+  cache: Array<{ seq: number; ev: ToolEvent }>;
 }
 
 export class MarksRelay implements SessionHandler {
-  private readonly limit = new RateLimit(MEASURE_LIMITS.perSecond);
+  private readonly limit = new RateLimit(60);
   private readonly stops: Array<() => void> = [];
-  /** The GM's marks on the scene the GM's view shows. */
-  private gm: GmMarks | null = null;
-  /** Each player's measurements as they last stood, by session id. */
-  private readonly measuresOf = new Map<string, SenderMeasures>();
-  /** Each player's drag as it last stood, by session id; gone when their drag is done. */
-  private readonly dragsOf = new Map<string, SenderDrag>();
+  /** The GM's tool calls on the scene the GM's view shows. */
+  private gm: { sceneId: string; viewId: ViewId; stop: Disposer } | null = null;
+  /** Each player's run of numbers, by session id. */
+  private readonly runs = new Map<string, SenderRun>();
+  /** The GM's own run of numbers. */
+  private gmSeq = 0;
+  private readonly gmCache: Array<{ seq: number; ev: ToolEvent }> = [];
 
   constructor(private readonly options: MarksRelayOptions) {}
 
@@ -78,35 +65,66 @@ export class MarksRelay implements SessionHandler {
   }
 
   onMessage(player: SessionPlayer, message: ControlMessage): void {
-    if (message.type === 'measure') this.onMeasures(player, message);
-    else if (message.type === 'drag-ruler') this.onDrag(player, message);
+    if (message.type === 'tool-event') this.onEvent(player, message);
+    else if (message.type === 'tool-resend') this.onResend(player, message);
   }
 
-  private onMeasures(player: SessionPlayer, message: Extract<ControlMessage, { type: 'measure' }>): void {
+  private onEvent(player: SessionPlayer, message: Extract<ControlMessage, { type: 'tool-event' }>): void {
     const { playerId } = player;
     if (!this.limit.allow(playerId, Date.now())) return;
     const slot = this.options.projection.slotOf(playerId);
     if (!slot?.lastSent || message.sceneId !== slot.sceneId) return;
-    // Field by field: a player's are their measurements alone, none of what only the GM keeps.
-    this.measuresOf.set(playerId, {
-      sceneId: slot.sceneId,
-      live: plainMeasure(message.live),
-      kept: message.kept.slice(0, MEASURE_LIMITS.kept).flatMap((measure) => { const plain = plainMeasure(measure); return plain ? [plain] : []; }),
-      ...(message.span !== undefined ? { span: message.span } : {}),
-    });
-    this.relayMeasures(playerId, slot.sceneId, slot.tab.viewId);
+    const run = this.runOf(playerId, slot.sceneId);
+    // The next number of the sender's run, or nothing: a stale one is a replay or a late straggler.
+    if (message.seq <= run.lastSeq) return;
+    run.lastSeq = message.seq;
+    // Field by field: a page may add keys to its event.
+    const ev = JSON.parse(JSON.stringify(message.ev)) as ToolEvent;
+    run.cache.push({ seq: message.seq, ev });
+    if (run.cache.length > MARK_LIMITS.cachePerSender) run.cache.shift();
+    const color = this.colorOf(playerId);
+    for (const target of this.options.projection.audience(slot.sceneId)) {
+      if (target === playerId) continue;
+      this.options.session.send(target, { v: 1, type: 'tool-event', sceneId: slot.sceneId, seq: message.seq, ev, from: playerId, color });
+    }
+    if (this.options.projection.shownSnapshot(slot.sceneId) !== null) {
+      try {
+        this.options.measures.apply(slot.tab.viewId, playerId, color, ev);
+      } catch (error) {
+        console.error('[Atlas VTT Connect] A tool event could not be shown:', error);
+      }
+    }
   }
 
-  private onDrag(player: SessionPlayer, message: Extract<ControlMessage, { type: 'drag-ruler' }>): void {
-    const { playerId } = player;
-    if (!this.limit.allow(playerId, Date.now())) return;
-    const slot = this.options.projection.slotOf(playerId);
-    if (!slot?.lastSent || message.sceneId !== slot.sceneId) return;
-    // Field by field: a page may add keys to its drag. An empty path says the drag is done.
-    const told: WireDrag = { key: message.drag.key, path: message.drag.path.map(({ x, y }) => ({ x, y })), cells: message.drag.cells, snaps: message.drag.snaps };
-    if (told.path.length === 0) this.dragsOf.delete(playerId);
-    else this.dragsOf.set(playerId, { sceneId: slot.sceneId, drag: told });
-    this.relayDrags(playerId, told, slot.sceneId, slot.tab.viewId);
+  /** A reader's run broke: serve what the window still has; past it, ask the sender to restate. */
+  private onResend(player: SessionPlayer, message: Extract<ControlMessage, { type: 'tool-resend' }>): void {
+    const slot = this.options.projection.slotOf(player.playerId);
+    if (!slot?.lastSent) return;
+    const target = message.from;
+    if (target === GM_LASER_ID) {
+      const first = this.gmCache.some(({ seq }) => seq === message.after + 1);
+      this.serve(this.gmCache, target, message.after, player.playerId, slot.sceneId);
+      // The window does not hold the first missing event: the sender says its calls as they stand now.
+      if (!first) this.options.session.send(player.playerId, { v: 1, type: 'tool-restatement', after: message.after });
+      return;
+    }
+    const run = this.runs.get(target);
+    if (run === undefined || run.sceneId !== slot.sceneId) return;
+    const first = run.cache.some(({ seq }) => seq === message.after + 1);
+    this.serve(run.cache, target, message.after, player.playerId, slot.sceneId);
+    if (!first) {
+      // The window does not hold the first missing event: the sender says its calls as they stand now.
+      this.options.session.send(target, { v: 1, type: 'tool-restatement', after: message.after });
+    }
+  }
+
+  /** The window's events after `after`, to the one that asked, in their sender's colour. */
+  private serve(cache: Array<{ seq: number; ev: ToolEvent }>, from: string, after: number, to: string, sceneId: string): void {
+    const color = from === GM_LASER_ID ? this.gmColor(this.order()) : this.colorOf(from);
+    for (const { seq, ev } of cache) {
+      if (seq <= after) continue;
+      this.options.session.send(to, { v: 1, type: 'tool-event', sceneId, seq, ev, from, color });
+    }
   }
 
   onGone(player: SessionPlayer): void {
@@ -117,38 +135,38 @@ export class MarksRelay implements SessionHandler {
   playersChanged(players: readonly SessionPlayer[]): void {
     const known = new Set(players.map((player) => player.playerId));
     this.limit.retain(known);
-    for (const playerId of [...this.measuresOf.keys()]) if (!known.has(playerId)) this.letGo(playerId);
+    for (const playerId of [...this.runs.keys()]) if (!known.has(playerId)) this.letGo(playerId);
   }
 
-  /** A player gone: their last word is told empty once, so every reader lets go of their marks. */
+  /** A player gone: their everything is told gone once, so every reader lets go of it. */
   private letGo(playerId: string): void {
-    const measures = this.measuresOf.get(playerId);
-    if (measures) {
-      this.measuresOf.delete(playerId);
-      for (const target of this.options.projection.audience(measures.sceneId)) {
-        if (target === playerId) continue;
-        this.options.session.send(target, { v: 1, type: 'measure', sceneId: measures.sceneId, live: null, kept: [], from: playerId });
-      }
-      this.feedMeasures(measures.sceneId);
+    const run = this.runs.get(playerId);
+    if (run === undefined) return;
+    this.runs.delete(playerId);
+    const ev: ToolEvent = { k: 'clear' };
+    for (const target of this.options.projection.audience(run.sceneId)) {
+      if (target === playerId) continue;
+      this.options.session.send(target, { v: 1, type: 'tool-event', sceneId: run.sceneId, seq: run.lastSeq + 1, ev, from: playerId });
     }
-    const drag = this.dragsOf.get(playerId);
-    if (drag) {
-      this.dragsOf.delete(playerId);
-      this.relayDrags(playerId, { key: drag.drag.key, path: [], cells: drag.drag.cells, snaps: drag.drag.snaps }, drag.sceneId, null);
+    const shown = this.options.projection.shownSlot();
+    if (shown?.lastSent !== undefined && shown.sceneId === run.sceneId && this.options.projection.shownSnapshot(run.sceneId) !== null) {
+      try {
+        this.options.measures.apply(shown.tab.viewId, playerId, undefined, ev);
+      } catch (error) {
+        console.error('[Atlas VTT Connect] Marks could not be let go:', error);
+      }
     }
   }
 
-  /** Hears the GM's own measurements and drag ruler in the view of the scene it shows, once its players have it. */
+  /** Hears the GM's own tool calls in the view of the scene it shows, once its players have it. */
   private follow(): void {
     const shown = this.options.projection.shownSlot();
     const target = shown?.lastSent ? shown : null;
     if (target && target.sceneId === this.gm?.sceneId) return;
     this.unfollow();
     if (!target) return;
-    const batcher = new MeasureBatcher((measures, span) => this.gmMeasures(target.sceneId, measures, span));
-    const stopMeasures = this.options.measures.onLocal(target.tab.viewId, (measures) => batcher.give(measures));
-    const stopDrags = this.options.measures.onLocalDrag(target.tab.viewId, (drag) => this.gmDrag(target.sceneId, drag));
-    this.gm = { sceneId: target.sceneId, viewId: target.tab.viewId, measures: batcher, stop: () => { stopMeasures(); stopDrags(); } };
+    const stop = this.options.measures.onLocal(target.tab.viewId, (ev) => this.gmEvent(target.sceneId, ev));
+    this.gm = { sceneId: target.sceneId, viewId: target.tab.viewId, stop };
   }
 
   private unfollow(): void {
@@ -156,30 +174,23 @@ export class MarksRelay implements SessionHandler {
     if (!gm) return;
     this.gm = null;
     gm.stop();
-    gm.measures.dispose();
-    // The GM's measurements of the scene it leaves are let go there.
-    for (const playerId of this.options.projection.audience(gm.sceneId)) {
-      this.options.session.send(playerId, { v: 1, type: 'measure', sceneId: gm.sceneId, live: null, kept: [], from: GM_LASER_ID });
-    }
   }
 
-  private gmMeasures(sceneId: string, measures: { live: WireMeasure | null; kept: readonly WireMeasure[] }, span?: number): void {
+  private gmEvent(sceneId: string, ev: ToolEvent): void {
     if (this.options.projection.shownSnapshot(sceneId) === null) return;
+    const seq = ++this.gmSeq;
+    this.gmCache.push({ seq, ev });
+    if (this.gmCache.length > MARK_LIMITS.cachePerSender) this.gmCache.shift();
     const color = this.gmColor(this.order());
     for (const playerId of this.options.projection.audience(sceneId)) {
-      this.options.session.send(playerId, { v: 1, type: 'measure', sceneId, live: measures.live, kept: measures.kept, ...(span !== undefined ? { span } : {}), from: GM_LASER_ID, color });
+      this.options.session.send(playerId, { v: 1, type: 'tool-event', sceneId, seq, ev, from: GM_LASER_ID, color });
     }
   }
 
-  private gmDrag(sceneId: string, drag: WireDrag | null): void {
-    if (this.options.projection.shownSnapshot(sceneId) === null) return;
-    const told: WireDrag = drag ?? { key: '', path: [], cells: 1, snaps: true };
-    for (const playerId of this.options.projection.audience(sceneId)) {
-      this.options.session.send(playerId, { v: 1, type: 'drag-ruler', sceneId, drag: told, from: GM_LASER_ID });
-    }
+  private colorOf(playerId: string): string {
+    return this.options.colorOf?.(playerId) ?? laserColor(playerId, this.order());
   }
 
-  /** The GM's colour from Atlas's settings; a player's from their pick or else their place in the session. */
   private gmColor(order: readonly string[]): string {
     const own = this.options.gmColor?.();
     return isLaserColor(own) ? own : laserColor(GM_LASER_ID, order);
@@ -189,63 +200,12 @@ export class MarksRelay implements SessionHandler {
     return this.options.session.getPlayers().filter((player) => player.status !== 'pending').map((player) => player.playerId);
   }
 
-  /** A player's measurements to the other players of their scene, and into the GM's view while it shows the scene. */
-  private relayMeasures(from: string, sceneId: string, viewId: ViewId | null): void {
-    const told = this.measuresOf.get(from);
-    if (!told) return;
-    const color = this.options.colorOf?.(from) ?? laserColor(from, this.order());
-    for (const playerId of this.options.projection.audience(sceneId)) {
-      if (playerId === from) continue;
-      this.options.session.send(playerId, {
-        v: 1, type: 'measure', sceneId, live: told.live, kept: told.kept, ...(told.span !== undefined ? { span: told.span } : {}), from, color,
-      });
+  private runOf(playerId: string, sceneId: string): SenderRun {
+    let run = this.runs.get(playerId);
+    if (run === undefined || run.sceneId !== sceneId) {
+      run = { sceneId, lastSeq: 0, cache: [] };
+      this.runs.set(playerId, run);
     }
-    if (viewId === null || this.options.projection.shownSnapshot(sceneId) === null) return;
-    this.feedMeasures(sceneId, viewId);
+    return run;
   }
-
-  /** A player's drag to the other players of their scene, and into the GM's view while it shows the scene. */
-  private relayDrags(from: string, drag: WireDrag, sceneId: string, viewId: ViewId | null): void {
-    for (const playerId of this.options.projection.audience(sceneId)) {
-      if (playerId === from) continue;
-      this.options.session.send(playerId, { v: 1, type: 'drag-ruler', sceneId, drag, from });
-    }
-    if (viewId === null || this.options.projection.shownSnapshot(sceneId) === null) return;
-    this.feedDrags(sceneId, viewId);
-  }
-
-  /** The GM's view shows every sender's measurements of the scene it shows; a sender missing from them has none. */
-  private feedMeasures(sceneId: string, viewId?: ViewId): void {
-    const target = viewId ?? this.gm?.viewId;
-    if (!target) return;
-    const told = [...this.measuresOf.entries()]
-      .filter(([, entry]) => entry.sceneId === sceneId)
-      .map(([who, entry]) => ({
-        who, color: this.options.colorOf?.(who) ?? laserColor(who, this.order()),
-        ...(entry.span !== undefined ? { span: entry.span } : {}), live: entry.live, kept: entry.kept,
-      }));
-    try {
-      this.options.measures.show(target, told);
-    } catch (error) {
-      console.error('[Atlas VTT Connect] Measurements could not be shown:', error);
-    }
-  }
-
-  /** The GM's view shows every sender's drag ruler of the scene it shows; a sender missing from them has none. */
-  private feedDrags(sceneId: string, viewId?: ViewId): void {
-    const target = viewId ?? this.gm?.viewId;
-    if (!target) return;
-    const drags = [...this.dragsOf.values()].filter((entry) => entry.sceneId === sceneId).map((entry) => entry.drag);
-    try {
-      this.options.measures.showDrags(target, drags);
-    } catch (error) {
-      console.error('[Atlas VTT Connect] Drag rulers could not be shown:', error);
-    }
-  }
-}
-
-/** A measurement a player sent, of what only a player may say: none of what only the GM keeps. */
-function plainMeasure(measure: WireMeasure | null | undefined): WireMeasure | null {
-  if (!measure) return null;
-  return { shape: measure.shape, pts: [...measure.pts], ...(measure.width !== undefined ? { width: measure.width } : {}), ...(measure.free === true ? { free: true } : {}) };
 }
