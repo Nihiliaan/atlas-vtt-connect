@@ -10,7 +10,7 @@ const MAP = 'maps/a.atlasmap';
 function deps(capabilities: AtlasCapability[] = ['views', 'presentation', 'rules', 'settings', 'storage', 'dice', 'lasers', 'tokens']) {
   const atlas = new FakeAtlas({ capabilities });
   const extension = atlas.connect(connectingPlugin('atlas-vtt-connect'));
-  return { atlas, deps: sessionDeps(extension, { dice: need(atlas, extension, 'dice'), lasers: need(atlas, extension, 'lasers'), lighting: need(atlas, extension, 'lighting'), tokens: need(atlas, extension, 'tokens') }) };
+  return { atlas, deps: sessionDeps(extension, { dice: need(atlas, extension, 'dice'), lasers: need(atlas, extension, 'lasers'), lighting: need(atlas, extension, 'lighting'), measures: need(atlas, extension, 'measures'), tokens: need(atlas, extension, 'tokens') }) };
 }
 
 describe('sessionDeps', () => {

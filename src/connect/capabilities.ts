@@ -10,6 +10,7 @@ export interface NeedMap {
   dice: AtlasExtension['dice'];
   lasers: AtlasExtension['lasers'];
   lighting: AtlasExtension['lighting'];
+  measures: AtlasExtension['measures'];
   tokens: AtlasExtension['tokens'];
   ui: AtlasExtension['ui'];
   scenes: AtlasExtension['scenes'];
@@ -30,6 +31,7 @@ export const REQUIRED_MEMBERS: { readonly [K in keyof NeedMap]: ReadonlyArray<ke
   dice: ['roll', 'onRolled', 'publish'],
   lasers: ['onLocal', 'show'],
   lighting: ['playerVisibility', 'watch'],
+  measures: ['onLocal', 'show', 'onLocalDrag', 'showDrags'],
   tokens: ['move'],
   ui: ['addToolbarItem', 'addPaletteSection', 'addDashboardTile', 'addViewMenuItems', 'addTokenMenuItems', 'addPanel', 'invalidate'],
   scenes: ['list', 'findByMap', 'getData', 'setData', 'readMap', 'addToCollection'],

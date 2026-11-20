@@ -131,6 +131,8 @@ export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSessio
       for (const entry of ownRolls(fresh)) host.sink()?.ownRoll(entry);
     },
     onLaser: (laser) => { if (current()) host.sink()?.laser(laser); },
+    onMeasure: (measure) => { if (current()) host.sink()?.measure?.(measure); },
+    onDragRuler: (ruler) => { if (current()) host.sink()?.dragRuler?.(ruler); },
     onPing: (ping) => { if (current()) host.sink()?.ping?.(ping); },
     onTemplates: (sceneId, list) => {
       if (!current()) return;

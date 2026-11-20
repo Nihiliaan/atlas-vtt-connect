@@ -23,6 +23,7 @@ function attachRemoteScene(app: App, api: AtlasApi, atlas: AtlasExtension, view:
   const service = OnlineJoinService.forApp(app);
   const client = service ? new RemoteSceneClient({
     view, service, lasers: need(api, atlas, 'lasers'), ui: need(api, atlas, 'ui'), laserColor: laserColorOf(api, atlas),
+    measures: need(api, atlas, 'measures'),
     openShared: () => openSharedFromView(app),
   }) : null;
   if (!client?.attach()) {

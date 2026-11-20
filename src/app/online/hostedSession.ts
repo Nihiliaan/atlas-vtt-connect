@@ -87,6 +87,8 @@ export interface OptionalParts {
   sheets?: (context: HostedContext & { control: TokenControl; rollFor?: (player: SessionPlayer, formula: string, extras?: SheetRollExtras) => boolean }) => HostedPart & Partial<SheetRollLabels>;
   /** Players' lasers and the GM's (B7). Without it no laser is relayed. */
   laser?: (context: HostedContext) => HostedPart;
+  /** Players' measurements and drag rulers, relayed and shown in the GM's view; the GM's own broadcast (`marks` over Atlas's `measures`). Without it none are shared. */
+  marks?: (context: HostedContext) => HostedPart;
   /** Players' pings, relayed to their scene and shown in the GM's view where Connect can draw on it. */
   pings?: (context: HostedContext) => HostedPart;
   /** Players' lasting templates, kept per scene and shown in the GM's view where Connect can draw on it. */
@@ -227,6 +229,7 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
   const tokenControl = env.tokenControl?.(context) ?? null;
   const dice = env.dice?.(context) ?? null;
   const laser = env.laser?.(context) ?? null;
+  const marks = env.marks?.(context) ?? null;
   const pings = env.pings?.(context) ?? null;
   const templates = env.templates?.(context) ?? null;
   // Players in augmented reality, as eyes on Tabletop's board: only where there is one.
@@ -261,7 +264,7 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
     stopSharing = null;
     stopErrors();
     assetServer.stop();
-    for (const part of given([arViews, notes, templates, pings, sheets, tokenControl, laser, dice])) part.stop();
+    for (const part of given([arViews, notes, templates, pings, marks, sheets, tokenControl, laser, dice])) part.stop();
     colors.stop();
     boardSender.stop();
     cameraSender.stop();
@@ -282,7 +285,7 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
     cameraSender.start();
     boardSender.start();
     assetServer.start();
-    for (const part of given([tokenControl, dice, laser, sheets, pings, templates, notes, arViews])) {
+    for (const part of given([tokenControl, dice, laser, marks, sheets, pings, templates, notes, arViews])) {
       part.start();
       parts.push(part);
     }

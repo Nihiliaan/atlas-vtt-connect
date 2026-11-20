@@ -44,7 +44,7 @@ export declare interface AtlasApi {
     connect(plugin: ConnectingPlugin): AtlasExtension;
 }
 
-export declare type AtlasCapability = 'views' | 'presentation' | 'rules' | 'lighting' | 'tokens' | 'dice' | 'lasers' | 'ui' | 'scenes' | 'bundles' | 'settings' | 'storage' | 'remote-view' | 'dice-looks' | 'scene-tabs' | 'asset-tabs' | 'collections' | 'dice-colours' | 'dice-look-choice';
+export declare type AtlasCapability = 'views' | 'presentation' | 'rules' | 'lighting' | 'tokens' | 'dice' | 'lasers' | 'ui' | 'scenes' | 'bundles' | 'settings' | 'storage' | 'remote-view' | 'dice-looks' | 'scene-tabs' | 'asset-tabs' | 'collections' | 'dice-colours' | 'dice-look-choice' | 'measures';
 
 export declare interface AtlasEvents {
     /** Atlas is unloading; everything is disposed after this. */
@@ -71,6 +71,52 @@ export declare interface AtlasEvents {
     'collections-changed': () => void;
 }
 
+/**
+ * Local superset (recorded as a deviation, like the lighting one): the measurements namespace of this
+ * Atlas's own build, beyond the vendor's capabilities. Others' measurements and drag rulers are drawn
+ * on a view's map (`show`, `showDrags`), and a view's own ones are handed on (`onLocal`,
+ * `onLocalDrag`), in the wire's words below. A method on a viewId that names no open map view does
+ * nothing, and the disposer it hands back cancels nothing.
+ */
+declare interface WireMeasure {
+    shape: 'ruler' | 'circle' | 'cone' | 'square' | 'line';
+    /** Flat x, y pairs, world pixels: a ruler's start, corners and end; an area's origin and end. */
+    pts: readonly number[];
+    width?: number;
+    free?: true;
+    color?: string;
+    effect?: string;
+    aura?: { token: string; reach: number };
+}
+
+declare interface SenderMeasures {
+    who: string;
+    color?: string;
+    /** Milliseconds the end of `live` moved since the sender's last message, so the end glides. */
+    span?: number;
+    live: WireMeasure | null;
+    kept: readonly WireMeasure[];
+}
+
+declare interface WireDrag {
+    /** Which drag it is (its token): a drag keeps its drawing while its key stays. */
+    key: string;
+    path: ReadonlyArray<{ readonly x: number; readonly y: number }>;
+    cells: number;
+    snaps: boolean;
+}
+
+export declare interface MeasuresApi {
+    /** The view's own measurements, as its measure tool makes them; a live one the GM keeps to themselves is never told. */
+    onLocal(viewId: ViewId, listener: (measures: { live: WireMeasure | null; kept: readonly WireMeasure[] }) => void): Disposer;
+    /** Draws the senders' measurements on the view's map, each in its sender's colour, areas cut by the view's own walls. */
+    show(viewId: ViewId, measures: readonly SenderMeasures[]): void;
+    /** The view's own drag ruler while a token is dragged, told as it changes; null once no drag is under way. */
+    onLocalDrag(viewId: ViewId, listener: (drag: WireDrag | null) => void): Disposer;
+    /** Draws the senders' drag rulers on the view's map, as Atlas draws its own. */
+    showDrags(viewId: ViewId, drags: readonly WireDrag[]): void;
+}
+
 export declare interface AtlasExtension {
     /** The calling plugin's manifest id. */
     readonly id: string;
@@ -79,6 +125,8 @@ export declare interface AtlasExtension {
     readonly dice: DiceApi;
     readonly lasers: LasersApi;
     readonly lighting: LightingApi;
+    /** Local superset (recorded as a deviation): others' measurements and drag rulers drawn on a view's map, and a view's own ones handed on, in the wire's words. Set on this Atlas's own build only. */
+    readonly measures: MeasuresApi;
     readonly tokens: TokensApi;
     readonly rules: RulesApi;
     readonly settings: SettingsApi;

@@ -9,7 +9,7 @@ import { connected, HOSTING } from './hostingFixtures';
 // Final API review, versioning: upstream starts the API at 1.0.0 with every capability. Connect binds to any 1.x
 // and decides each feature on `has()` and the members it calls, never on the minor.
 
-const ALL: AtlasCapability[] = ['views', 'presentation', 'rules', 'lighting', 'tokens', 'dice', 'lasers', 'ui', 'scenes', 'bundles', 'settings', 'storage', 'remote-view'];
+const ALL: AtlasCapability[] = ['views', 'presentation', 'rules', 'lighting', 'tokens', 'dice', 'lasers', 'ui', 'scenes', 'bundles', 'settings', 'storage', 'remote-view', 'measures'];
 const HOSTING_COMMANDS = ['online-session', 'start-online-session', 'stop-online-session'];
 
 beforeEach(() => { vi.useFakeTimers(); });

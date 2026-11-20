@@ -141,7 +141,7 @@ export function hostLit(state: ViewState, options: { lighting: boolean; visibili
   const { view, store, tavern } = sceneView(presenting, state, { mapSize: MAP });
   if (options.visibility) atlas.lighting.setVisibility(view, options.visibility);
   const { extension } = presenting;
-  const deps = sessionDeps(extension, { dice: null, lasers: null, lighting: need(atlas, extension, 'lighting'), tokens: null });
+  const deps = sessionDeps(extension, { dice: null, lasers: null, lighting: need(atlas, extension, 'lighting'), measures: null, tokens: null });
   const sent: ControlMessage[] = [];
   const notices: string[] = [];
   const broadcaster = new SceneHub({ tabs: pathTabs(presenting), assignments: new SceneAssignments(),

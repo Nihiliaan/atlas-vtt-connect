@@ -9,6 +9,7 @@ import { swatchLaserColor } from '../tools/laserColors';
 import type { SpellChange } from '../tools/spells';
 import type { AdvantageSide, SheetRollRef } from '../tools/sheets';
 import type { PhysicalRoll } from '../tools/toolMessages';
+import type { WireDrag, WireMeasure } from '../tools/marksMessages';
 import type { TemplateChange } from '../view/tools/PlayerTools';
 import { Notice, type App } from 'obsidian';
 import type { DiceSelection } from '@atlas-vtt/shared/rules';
@@ -342,6 +343,14 @@ export class OnlineJoinService {
 
   sendLaser(points: readonly ScenePoint[], lifted: boolean, dt?: readonly number[], color?: string, size?: number): boolean {
     return this.joined?.session?.sendLaser(points, lifted, dt, color, size) ?? false;
+  }
+
+  sendMeasure(measures: { live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number }): boolean {
+    return this.joined?.session?.sendMeasure(measures) ?? false;
+  }
+
+  sendDragRuler(drag: WireDrag): boolean {
+    return this.joined?.session?.sendDragRuler(drag) ?? false;
   }
 
   /** The plugin unloads. */

@@ -63,6 +63,17 @@ interface Connection {
 }
 
 /** A test-only Atlas: the API as Connect sees it, with the documented edge cases (Appendix A). */
+/** A measures namespace that records what it is asked to show; `onLocal` tells nothing, `onLocalDrag` never fires. */
+function fakeMeasuresApi(): Pick<AtlasExtension['measures'], 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'> {
+  const shown: unknown[] = [];
+  return {
+    onLocal: () => () => undefined,
+    show: (_viewId, measures) => { shown.push(measures); },
+    onLocalDrag: () => () => undefined,
+    showDrags: (_viewId, drags) => { shown.push(drags); },
+  };
+}
+
 export class FakeAtlas implements AtlasApi {
   readonly version: string;
   private readonly capabilities: Set<AtlasCapability>;
@@ -206,6 +217,7 @@ export class FakeAtlas implements AtlasApi {
       dice: gate('dice', this.dice.api(own, id, this.capabilities.has('dice-look-choice'))),
       lasers: gate('lasers', this.lasers.api(own)),
       lighting: gate('lighting', this.lighting.api(own)),
+      measures: gate('measures', fakeMeasuresApi()),
       tokens: gate('tokens', this.tokens.api()),
       ui: gate('ui', this.slots.api(id, own)),
       scenes: gate('scenes', this.scenes.api(id)),

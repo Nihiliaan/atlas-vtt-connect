@@ -50,6 +50,8 @@ export async function remoteSceneSetup(options: RemoteSceneSetupOptions = {}) {
     sendTokenMove: vi.fn((): boolean => true),
     sendTokenDrag: vi.fn((): boolean => true),
     sendLaser: vi.fn((): boolean => true),
+    sendMeasure: vi.fn((): boolean => true),
+    sendDragRuler: vi.fn((): boolean => true),
     leave: vi.fn(),
   };
   const service: RemoteSceneService = fake;

@@ -113,7 +113,7 @@ async function atlas(name: string, seed: Record<string, string>, bare = false) {
     if (command.callback) command.callback();
     else expect(command.checkCallback!(false)).toBe(true);
   };
-  const hostDeps = { ...sessionDeps(extension, { dice: null, lasers: null, lighting: null, tokens: null }), people };
+  const hostDeps = { ...sessionDeps(extension, { dice: null, lasers: null, lighting: null, measures: null, tokens: null }), people };
   return { vault, app, settings, register, run, disposers, hostDeps, PATHS, OnlineJoinService, OnlineSessionService, onlineSessionStore, shareSessionStore, ShareError };
 }
 

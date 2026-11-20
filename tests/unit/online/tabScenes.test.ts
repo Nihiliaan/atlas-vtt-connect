@@ -139,10 +139,10 @@ describe('TabScenes', () => {
 
   it('is built per session only with scene-tabs, and presentedTab names the presented tab', async () => {
     const { atlas, ext } = await setup();
-    const deps = sessionDeps(ext, { dice: null, lasers: null, lighting: null, tokens: null, sceneTabs: true });
+    const deps = sessionDeps(ext, { dice: null, lasers: null, lighting: null, measures: null, tokens: null, sceneTabs: true });
     expect(typeof deps.tabScenes).toBe('function');
     deps.tabScenes!().dispose();
-    expect(sessionDeps(ext, { dice: null, lasers: null, lighting: null, tokens: null })).not.toHaveProperty('tabScenes');
+    expect(sessionDeps(ext, { dice: null, lasers: null, lighting: null, measures: null, tokens: null })).not.toHaveProperty('tabScenes');
     const source = presentedSource(ext);
     expect(presentedTab(source)).toBeNull();
     await atlas.presentation.present('v1', 'a');

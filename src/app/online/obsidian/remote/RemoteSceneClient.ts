@@ -5,7 +5,7 @@
  * the player's token drops, laser and rolls, and draws other people's lasers. Only what the GM's projection sent
  * players reaches the view. Closing the view leaves the session; the session ending elsewhere closes the view.
  */
-import type { Disposer, LasersApi, RemotePlayerState, RemoteSceneInput, RemoteView, UiApi } from '@atlas-vtt/api-types';
+import type { Disposer, LasersApi, MeasuresApi, RemotePlayerState, RemoteSceneInput, RemoteView, UiApi } from '@atlas-vtt/api-types';
 import type { PlayerSessionState } from '../../PlayerSession';
 import type { SceneCamera } from '../../scene/sceneCamera';
 import type { PlayerNativeLighting, PlayerScene } from '../../scene/sceneTypes';
@@ -20,12 +20,14 @@ import { SHARED_WITH_ME_BUTTON } from '../../ui/onlineCopy';
 import { shownUrls } from '../objectUrlImages';
 import { RemoteFollower } from './remoteFollower';
 import { RemoteLaserLink } from './RemoteLaserLink';
+import { RemoteMarksLink } from './RemoteMarksLink';
+import type { WireDrag, WireMeasure } from '../../tools/marksMessages';
 import { remoteToolbarItems } from './remoteToolbar';
 import { RemoteTokenMoves } from './remoteTokenMoves';
 import { sameValue } from '../../scene/sceneDiff';
 import { RemoteSceneMemo, remotePlayerState } from './toRemoteScene';
 
-export type RemoteSceneService = Pick<OnlineJoinService, 'attach' | 'images' | 'reconnect' | 'sendDiceRoll' | 'sendTokenMove' | 'sendTokenDrag' | 'sendLaser' | 'leave'>;
+export type RemoteSceneService = Pick<OnlineJoinService, 'attach' | 'images' | 'reconnect' | 'sendDiceRoll' | 'sendTokenMove' | 'sendTokenDrag' | 'sendLaser' | 'sendMeasure' | 'sendDragRuler' | 'leave'>;
 
 export const RECONNECT_LABEL = 'Reconnect';
 /** The status bar's second button (API 1.15 `actions`): opens Shared with me, as the fork's bar did. */
@@ -51,6 +53,8 @@ export interface RemoteSceneClientOptions {
   service: RemoteSceneService;
   /** Atlas's lasers, when this Atlas has them: the player's laser is sent and others' drawn. */
   lasers?: Pick<LasersApi, 'onLocal' | 'show'> | null;
+  /** Atlas's `measures` (its superset), when it has them: the player's measurements and drag ruler are sent, others' drawn. */
+  measures?: Pick<MeasuresApi, 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'> | null;
   /** Atlas's toolbar, when this Atlas has it: Follow GM and Fit map. */
   ui?: Pick<UiApi, 'addToolbarItem' | 'invalidate'> | null;
   /** Opens the Shared with me dialog; without it the status bar offers no such button. */
@@ -84,6 +88,7 @@ export class RemoteSceneClient implements OnlineSceneSink {
   private readonly moves: RemoteTokenMoves;
   private readonly follower: RemoteFollower;
   private readonly laserLink: RemoteLaserLink | null;
+  private readonly marksLink: RemoteMarksLink | null;
   private readonly frames: Frames;
   private readonly stops: Disposer[] = [];
   private state: PlayerSessionState | null = null;
@@ -119,6 +124,11 @@ export class RemoteSceneClient implements OnlineSceneSink {
       lasers: options.lasers, viewId: view.viewId,
       send: (points, lifted, dt, color) => service.sendLaser(points, lifted, dt, color),
       color: () => options.laserColor(),
+    }) : null;
+    this.marksLink = options.measures ? new RemoteMarksLink({
+      measures: options.measures, viewId: view.viewId,
+      sendMeasures: (measures) => service.sendMeasure(measures),
+      sendDragRuler: (drag) => service.sendDragRuler(drag),
     }) : null;
     this.stops.push(
       view.onTokenDrop((move) => { if (!this.disposed) this.moves.drop(move.tokenId, move.x, move.y); }),
@@ -241,6 +251,18 @@ export class RemoteSceneClient implements OnlineSceneSink {
     this.laserLink?.show(laser, this.state?.players.map((player) => player.playerId) ?? []);
   }
 
+  /** Someone else's measurements: shown when they are on the scene this view shows. */
+  measure(measure: { from: string; sceneId: string; live: WireMeasure | null; kept: readonly WireMeasure[]; span?: number; color?: string }): void {
+    if (this.disposed || measure.sceneId !== this.shown?.sceneId) return;
+    this.marksLink?.measure(measure, this.state?.players.map((player) => player.playerId) ?? []);
+  }
+
+  /** Someone else's drag ruler: shown when it is on the scene this view shows. */
+  dragRuler(ruler: { from: string; sceneId: string; drag: WireDrag }): void {
+    if (this.disposed || ruler.sceneId !== this.shown?.sceneId) return;
+    this.marksLink?.dragRuler(ruler);
+  }
+
   /** Images arrive chunk by chunk: the view follows at most once a frame. */
   images(): void {
     if (this.disposed || this.imagesFrame !== null) return;
@@ -263,6 +285,7 @@ export class RemoteSceneClient implements OnlineSceneSink {
     this.imagesFrame = null;
     for (const stop of this.stops.splice(0)) stop();
     this.laserLink?.dispose();
+    this.marksLink?.dispose();
     this.moves.dispose();
     this.follower.dispose();
     shownUrls.drop(this);

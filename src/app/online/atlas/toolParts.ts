@@ -1,11 +1,12 @@
 /** Players' tokens, dice and lasers as hosted parts, over Atlas's `tokens`, `dice` and `lasers` (each exists only on an Atlas that has the capability). */
-import type { AtlasExtension, Character, DiceApi, LasersApi, SettingsApi, TokensApi, ViewId } from '@atlas-vtt/api-types';
+import type { AtlasExtension, Character, DiceApi, LasersApi, MeasuresApi, SettingsApi, TokensApi, ViewId } from '@atlas-vtt/api-types';
 import type { OptionalParts } from '../hostedSession';
 import { TokenControlHost } from '../control/TokenControlHost';
 import { DiceHost, foldedRequest, SHEET_AWARE_DICE } from '../tools/DiceHost';
 import { DEFAULT_DICE_RULES, offeredDiceRules } from '../tools/physicalRolls';
 import type { OfferedDiceRules } from '../tools/toolMessages';
 import { LaserRelay } from '../tools/LaserRelay';
+import { MarksRelay } from '../tools/MarksRelay';
 import { SheetHost } from '../tools/SheetHost';
 import { PingRelay } from '../tools/PingRelay';
 import { TemplateHost } from '../tools/TemplateHost';
@@ -71,6 +72,15 @@ export function laserRelayPart(lasers: LasersApi, settings: Pick<SettingsApi, 'g
   return ({ session, projection, board, colors }) => new LaserRelay({
     session, projection, ...(board ? { board } : {}), ...(colors ? { colorOf: (playerId: string) => colors.colorOf(playerId) } : {}),
     laser: { onLocal: (viewId, listener) => lasers.onLocal(viewId, listener), show: (viewId, laser) => { lasers.show(viewId, laser); } },
+    gmColor: () => settings.get('laserPointer').color,
+  });
+}
+
+/** Players' measurements and drag rulers, and the GM's own, relayed over Atlas's `measures` (this Atlas's superset). */
+export function marksRelayPart(measures: Pick<MeasuresApi, 'onLocal' | 'show' | 'onLocalDrag' | 'showDrags'>, settings: Pick<SettingsApi, 'get'>): NonNullable<OptionalParts['marks']> {
+  return ({ session, projection, colors }) => new MarksRelay({
+    session, projection, measures,
+    ...(colors ? { colorOf: (playerId: string) => colors.colorOf(playerId) } : {}),
     gmColor: () => settings.get('laserPointer').color,
   });
 }
