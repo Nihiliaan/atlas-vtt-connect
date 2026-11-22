@@ -28,7 +28,7 @@ export interface MarksRelayOptions {
   /** Each player's scene, and the one the GM's view shows: events of any other are dropped. */
   projection: Pick<SlotProjection, 'slotOf' | 'audience' | 'shownSlot' | 'shownSnapshot' | 'onSlotChange'>;
   /** The GM's own tool calls heard in its view, and other people's put into it (`MeasuresApi`). */
-  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt'>;
+  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'create' | 'removeById' | 'createDrawing' | 'updateById' | 'idOfContent'>;
   /** The GM's colour in Atlas, read for every message so a change applies from the next one. */
   gmColor?: () => string;
 }
@@ -47,6 +47,8 @@ export class MarksRelay implements SessionHandler {
   private gm: { sceneId: string; viewId: ViewId; stop: Disposer } | null = null;
   /** Each player's run of numbers, by session id. */
   private readonly runs = new Map<string, SenderRun>();
+  /** Each player's kept measurement as a scene fact here, by their run's series (`player:series` to the fact's id). */
+  private readonly booked = new Map<string, string>();
   /** The GM's own run of numbers. */
   private gmSeq = 0;
   private readonly gmCache: Array<{ seq: number; ev: ToolEvent }> = [];
@@ -56,6 +58,7 @@ export class MarksRelay implements SessionHandler {
   start(): void {
     if (this.stops.length > 0) return;
     this.stops.push(this.options.session.use(this), this.options.projection.onSlotChange(() => this.follow()));
+    console.info('[e2e-relay] marks part started');
     this.follow();
   }
 
@@ -70,10 +73,11 @@ export class MarksRelay implements SessionHandler {
   }
 
   private onEvent(player: SessionPlayer, message: Extract<ControlMessage, { type: 'tool-event' }>): void {
+    console.info('[e2e-relay] onEvent from', player.playerId, 'tool' in message.ev ? message.ev.tool : '(all)', message.ev.action, 'seq', message.seq);
     const { playerId } = player;
     if (!this.limit.allow(playerId, Date.now())) return;
     const slot = this.options.projection.slotOf(playerId);
-    if (!slot?.lastSent || message.sceneId !== slot.sceneId) return;
+    if (!slot?.lastSent || message.sceneId !== slot.sceneId) { console.info('[e2e-relay] onEvent: dropped (no slot/scene mismatch)'); return; }
     const run = this.runOf(playerId, slot.sceneId);
     // The next number of the sender's run, or nothing: a stale one is a replay or a late straggler.
     if (message.seq <= run.lastSeq) return;
@@ -83,6 +87,44 @@ export class MarksRelay implements SessionHandler {
     run.cache.push({ seq: message.seq, ev });
     if (run.cache.length > MARK_LIMITS.cachePerSender) run.cache.shift();
     const color = this.colorOf(playerId);
+    // A player's keep and remove are requests to this scene: the entity is made here (by its
+    // maker), and the GM's own tool calls broadcast it to everyone - the player's side never
+    // makes the entity, and the relay need not pass the request on.
+    if (ev.action === 'clear') return;
+    if (ev.tool === 'measure' && ev.action === 'keep') {
+      const key = `${playerId}:${ev.series}`;
+      // v4: a keep re-told under a series already booked is an edit of that entity, told whole.
+      const known = this.booked.get(key);
+      if (known !== undefined) {
+        this.options.measures.updateById?.(slot.tab.viewId, known, ev.measure, color);
+        return;
+      }
+      // A reload of Atlas renumbers the sender's series: the same measurement, found by its maker
+      // and content, is updated rather than made twice.
+      const rematch = this.options.measures.idOfContent?.(slot.tab.viewId, playerId, ev.measure.shape, ev.measure.pts) ?? null;
+      if (rematch !== null) {
+        this.booked.set(key, rematch);
+        this.options.measures.updateById?.(slot.tab.viewId, rematch, ev.measure, color);
+        return;
+      }
+      const id = this.options.measures.create(slot.tab.viewId, playerId, ev.measure, color);
+      if (id !== null) this.booked.set(key, id);
+      return;
+    }
+    if (ev.tool === 'measure' && ev.action === 'remove') {
+      const key = `${playerId}:${ev.series}`;
+      const id = this.booked.get(key);
+      if (id !== undefined) {
+        this.booked.delete(key);
+        this.options.measures.removeById(slot.tab.viewId, id);
+      }
+      return;
+    }
+    if (ev.tool === 'draw' && ev.action === 'keep') {
+      const id = this.options.measures.createDrawing?.(slot.tab.viewId, playerId, ev.drawing) ?? null;
+      if (id !== null) this.booked.set(`${playerId}:${ev.series}`, id);
+      return;
+    }
     for (const target of this.options.projection.audience(slot.sceneId)) {
       if (target === playerId) continue;
       this.options.session.send(target, { v: 1, type: 'tool-event', sceneId: slot.sceneId, seq: message.seq, ev, from: playerId, color });
@@ -143,7 +185,8 @@ export class MarksRelay implements SessionHandler {
     const run = this.runs.get(playerId);
     if (run === undefined) return;
     this.runs.delete(playerId);
-    const ev: ToolEvent = { k: 'clear' };
+    for (const key of [...this.booked.keys()]) if (key.startsWith(`${playerId}:`)) this.booked.delete(key);
+    const ev: ToolEvent = { action: 'clear' };
     for (const target of this.options.projection.audience(run.sceneId)) {
       if (target === playerId) continue;
       this.options.session.send(target, { v: 1, type: 'tool-event', sceneId: run.sceneId, seq: run.lastSeq + 1, ev, from: playerId });
@@ -162,6 +205,7 @@ export class MarksRelay implements SessionHandler {
   private follow(): void {
     const shown = this.options.projection.shownSlot();
     const target = shown?.lastSent ? shown : null;
+    console.info('[e2e-relay] follow: shownLastSent', shown?.lastSent ? 'yes' : 'no', 'target', target?.sceneId ?? null, 'targetView', target?.tab?.viewId ?? null);
     if (target && target.sceneId === this.gm?.sceneId) return;
     this.unfollow();
     if (!target) return;
@@ -177,7 +221,8 @@ export class MarksRelay implements SessionHandler {
   }
 
   private gmEvent(sceneId: string, ev: ToolEvent): void {
-    if (this.options.projection.shownSnapshot(sceneId) === null) return;
+    console.info('[e2e-relay] gmEvent', ev.action, 'scene', sceneId);
+    if (this.options.projection.shownSnapshot(sceneId) === null) { console.info('[e2e-relay] gmEvent: no shown snapshot, dropped'); return; }
     const seq = ++this.gmSeq;
     this.gmCache.push({ seq, ev });
     if (this.gmCache.length > MARK_LIMITS.cachePerSender) this.gmCache.shift();

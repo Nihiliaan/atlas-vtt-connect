@@ -92,6 +92,8 @@ declare interface WireMeasure {
     color?: string;
     effect?: string;
     aura?: { token: string; reach: number };
+    /** Who made the kept measurement: the sender's session id, or the GM's own name for itself. */
+    by?: string;
 }
 declare interface WireDrawLook {
     color: string;
@@ -99,21 +101,24 @@ declare interface WireDrawLook {
     opacity?: number;
     fill?: 'soft' | 'solid';
 }
+declare type ToolFamily = 'measure' | 'drag' | 'draw';
+
 declare type ToolEvent =
-    | { k: 'measure-start'; series: number; shape: WireShape; x: number; y: number }
-    | { k: 'measure-move'; series: number; x: number; y: number }
-    | { k: 'measure-waypoint'; series: number; x: number; y: number }
-    | { k: 'measure-end'; series: number; x: number; y: number }
-    | { k: 'measure-keep'; series: number; measure: WireMeasure }
-    | { k: 'measure-remove'; series: number }
-    | { k: 'drag-start'; series: number; token: string; cells: number; snaps: boolean; x: number; y: number }
-    | { k: 'drag-move'; series: number; x: number; y: number }
-    | { k: 'drag-waypoint'; series: number; x: number; y: number }
-    | { k: 'drag-end'; series: number; x: number; y: number }
-    | { k: 'draw-start'; series: number; type: WireDrawType; look: WireDrawLook; x: number; y: number }
-    | { k: 'draw-move'; series: number; x: number; y: number }
-    | { k: 'draw-end'; series: number; x: number; y: number }
-    | { k: 'clear' };
+  | { tool: 'measure'; action: 'start'; series: number; shape: WireShape; x: number; y: number }
+  | { tool: 'measure'; action: 'move'; series: number; x: number; y: number }
+  | { tool: 'measure'; action: 'waypoint'; series: number; x: number; y: number }
+  | { tool: 'measure'; action: 'end'; series: number; x: number; y: number }
+  | { tool: 'measure'; action: 'keep'; series: number; measure: WireMeasure }
+  | { tool: 'measure'; action: 'remove'; series: number }
+  | { tool: 'drag'; action: 'start'; series: number; token: string; cells: number; snaps: boolean; x: number; y: number }
+  | { tool: 'drag'; action: 'move'; series: number; x: number; y: number }
+  | { tool: 'drag'; action: 'waypoint'; series: number; x: number; y: number }
+  | { tool: 'drag'; action: 'end'; series: number; x: number; y: number }
+  | { tool: 'draw'; action: 'start'; series: number; drawType: WireDrawType; look: WireDrawLook; x: number; y: number }
+  | { tool: 'draw'; action: 'move'; series: number; x: number; y: number }
+  | { tool: 'draw'; action: 'end'; series: number; x: number; y: number }
+  | { tool: 'draw'; action: 'keep'; series: number; drawing: WireDrawing }
+  | { action: 'clear' };
 
 export declare interface MeasuresApi {
     /** The view's own tool calls, told one event at a time as they happen; what the GM keeps to themselves is never told. */
@@ -124,6 +129,16 @@ export declare interface MeasuresApi {
     interrupt(viewId: ViewId): void;
     /** Says the view's own tool calls as they stand now, through the `onLocal` listeners. */
     restate(viewId: ViewId): void;
+    /** Creates the kept measurement as this view's own scene fact, `by` its maker; returns its id, or null where the level holds no more. */
+    create(viewId: ViewId, by: string, measure: WireMeasure, colorFallback?: string): string | null;
+    /** Creates the drawing as this view's own scene fact, `by` its maker; returns its id, or null where it cannot be made. */
+    createDrawing(viewId: ViewId, by: string, drawing: WireDrawing): string | null;
+    /** Deletes the view's kept measurement `id`. */
+    removeById(viewId: ViewId, id: string): void;
+    /** Updates the view's kept measurement `id` to `measure` whole: what an editor's change is on the authoritative view. Optional: an Atlas without it takes keeps as new entities. */
+    updateById?(viewId: ViewId, id: string, measure: WireMeasure, colorFallback?: string): void;
+    /** The id of the view's kept measurement that `by` made with exactly this shape and points, or null: how a re-told keep after the sender's renumbering (a reload of Atlas) finds its entity instead of making a second one. Optional: an Atlas without it takes every keep as new. */
+    idOfContent?(viewId: ViewId, by: string, shape: WireMeasure['shape'], pts: readonly number[]): string | null;
 }
 
 export declare interface AtlasExtension {
