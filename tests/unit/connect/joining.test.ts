@@ -31,15 +31,15 @@ describe('joining from Obsidian, through startConnect', () => {
     expect([...connect.commands.keys()]).toEqual([]);
   });
 
-  it('has a join service for the app, disposed with Atlas', async () => {
+  it('has a join service for the app that outlives the binding: an Atlas reload does not end a joined session', async () => {
     const dispose = vi.spyOn(OnlineJoinService.prototype, 'dispose');
     const { atlas, connect } = connected([]);
     await vi.advanceTimersByTimeAsync(0);
     expect(OnlineJoinService.forApp(connect.plugin.app)).toBeInstanceOf(OnlineJoinService);
     atlas.unload();
-    expect(dispose).toHaveBeenCalledOnce();
-    // A disposed service is not found any more.
-    expect(OnlineJoinService.forApp(connect.plugin.app)).toBeUndefined();
+    // The binding ended, the service did not: its session (if any) goes on, and the next binding finds it.
+    expect(dispose).not.toHaveBeenCalled();
+    expect(OnlineJoinService.forApp(connect.plugin.app)).toBeInstanceOf(OnlineJoinService);
   });
 
   it('refuses to join while hosting, with the fork\'s reason', async () => {
@@ -74,17 +74,16 @@ describe('joining from Obsidian, through startConnect', () => {
     atlas.unload();
   });
 
-  it('keeps the player key per GM across an Atlas reload, and gives each GM its own', async () => {
+  it('keeps the join service (and with it the player keys) across an Atlas reload', async () => {
     const keyed = keyPerHost();
-    const { atlas, connect, fire } = connected([], undefined, keyed);
+    const { connect, fire } = connected([], undefined, keyed);
     await vi.advanceTimersByTimeAsync(0);
     const first = OnlineJoinService.forApp(connect.plugin.app)!;
     const key = first.playerKeyFor('gm-a');
-    atlas.unload();
     fire('atlas-vtt:api-ready', new FakeAtlas({ capabilities: [] }));
     await vi.advanceTimersByTimeAsync(0);
     const again = OnlineJoinService.forApp(connect.plugin.app)!;
-    expect(again).not.toBe(first);
+    expect(again).toBe(first);
     expect(again.playerKeyFor('gm-a')).toBe(key);
     expect(again.playerKeyFor('gm-b')).not.toBe(key);
   });

@@ -63,14 +63,17 @@ interface Connection {
 }
 
 /** A test-only Atlas: the API as Connect sees it, with the documented edge cases (Appendix A). */
-/** A measures namespace that records what it is asked to apply; `onLocal` tells nothing, and never interrupts or restates. */
-function fakeMeasuresApi(): Pick<AtlasExtension['measures'], 'onLocal' | 'apply' | 'interrupt' | 'restate'> {
+/** A measures namespace that records what it is asked to apply and make; `onLocal` tells nothing, and never interrupts or restates. */
+function fakeMeasuresApi(): Pick<AtlasExtension['measures'], 'onLocal' | 'apply' | 'interrupt' | 'restate' | 'create' | 'removeById' | 'createDrawing'> {
   const applied: unknown[] = [];
   return {
     onLocal: () => () => undefined,
     apply: (_viewId, sender, _color, ev) => { applied.push({ sender, ev }); },
     interrupt: () => undefined,
     restate: () => undefined,
+    create: (_viewId, by, _measure) => `made-${applied.length}-${by}`,
+    removeById: (_viewId, id) => { applied.push({ removed: id }); },
+    createDrawing: (_viewId, by, _drawing) => `drawn-${applied.length}-${by}`,
   };
 }
 

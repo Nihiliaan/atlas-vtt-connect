@@ -76,7 +76,8 @@ export function registerOnline(plugin: Plugin, service: OnlineSessionService, op
     name: STOP_SESSION_LABEL,
     checkCallback: (checking) => {
       if (onlineSessionStore.getState().status !== 'hosting') return false;
-      if (!checking) service.stop();
+      // A deliberate stop: the resume mark goes, so a reload does not start hosting again.
+      if (!checking) service.stop({ forget: true });
       return true;
     },
   });

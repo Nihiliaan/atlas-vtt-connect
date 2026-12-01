@@ -13,12 +13,15 @@ import { controlWorld, type ControlPlayer } from './controlFixtures';
 
 /** A measures namespace the test drives: it records what it is asked to apply and emits what the test tells. */
 function fakeMeasures() {
-  const applied: Array<{ sender: string; ev: ToolEvent }> = [];
+  const applied: Array<{ sender?: string; ev?: ToolEvent; made?: { by: string; measure?: unknown }; removed?: string }> = [];
   let listener: ((ev: ToolEvent) => void) | null = null;
-  const api: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt'> = {
+  const api: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'create' | 'removeById' | 'createDrawing'> = {
     onLocal: (_viewId: ViewId, tell) => { listener = tell; return () => { listener = null; }; },
     apply: (_viewId: ViewId, sender, _color, ev) => applied.push({ sender, ev }),
     interrupt: () => undefined,
+    create: (_viewId: ViewId, by, measure) => { applied.push({ made: { by, measure } }); return `made-${applied.length}`; },
+    removeById: (_viewId: ViewId, id) => { applied.push({ removed: id }); },
+    createDrawing: (_viewId: ViewId, by, _drawing) => { applied.push({ made: { by } }); return `drawn-${applied.length}`; },
   };
   return {
     api,
@@ -27,9 +30,9 @@ function fakeMeasures() {
   };
 }
 
-const start = (series: number, x: number, y: number): ToolEvent => ({ k: 'measure-start', series, shape: 'ruler', x, y });
-const move = (series: number, x: number, y: number): ToolEvent => ({ k: 'measure-move', series, x, y });
-const end = (series: number, x: number, y: number): ToolEvent => ({ k: 'measure-end', series, x, y });
+const start = (series: number, x: number, y: number): ToolEvent => ({ tool: 'measure', action: 'start', series, shape: 'ruler', x, y });
+const move = (series: number, x: number, y: number): ToolEvent => ({ tool: 'measure', action: 'move', series, x, y });
+const end = (series: number, x: number, y: number): ToolEvent => ({ tool: 'measure', action: 'end', series, x, y });
 
 type ToolEventMessage = Extract<ControlMessage, { type: 'tool-event' }>;
 
@@ -46,7 +49,7 @@ describe('MarksRelay - tool calls to the whole table', () => {
     marks.start();
     return {
       ...world, ...scene, measures, marks,
-      applied: (): Array<{ sender: string; ev: ToolEvent }> => measures.applied,
+      applied: (): Array<{ sender?: string; ev?: ToolEvent; made?: { by: string; measure?: unknown }; removed?: string }> => measures.applied,
       emit: measures.emit,
       eventsOf: (player: ControlPlayer): ToolEventMessage[] => player.received.filter((message): message is ToolEventMessage => message.type === 'tool-event'),
       resendsOf: (player: ControlPlayer): number[] => player.received.filter((message): message is Extract<ControlMessage, { type: 'tool-restatement' }> => message.type === 'tool-restatement').map((m) => m.after),
@@ -127,8 +130,24 @@ describe('MarksRelay - tool calls to the whole table', () => {
     const b = await w.join('B');
     a.session.sendToolEvent(1, start(1, 0, 0));
     w.removePlayer(a);
-    expect(w.eventsOf(b).at(-1)).toMatchObject({ from: a.playerId, ev: { k: 'clear' } });
-    expect(w.applied().at(-1)).toEqual({ sender: a.playerId, ev: { k: 'clear' } });
+    expect(w.eventsOf(b).at(-1)).toMatchObject({ from: a.playerId, ev: { action: 'clear' } });
+    expect(w.applied().at(-1)).toEqual({ sender: a.playerId, ev: { action: 'clear' } });
+    w.finish();
+  });
+
+  it("a player's keep becomes a scene fact here (by its maker), not a relayed picture; their remove takes the fact away", async () => {
+    const w = marksWorld();
+    w.present();
+    const a = await w.join('A');
+    const b = await w.join('B');
+    const keep: ToolEvent = { tool: 'measure', action: 'keep', series: 3, measure: { shape: 'ruler', pts: [0, 0, 30, 0], color: '#00ff00' } };
+    a.session.sendToolEvent(1, keep);
+    const made = w.applied().at(-1)?.made;
+    expect(made).toMatchObject({ by: a.playerId, measure: { shape: 'ruler' } });
+    expect(w.applied().some((entry) => entry.ev?.action === 'keep')).toBe(false);
+    expect(w.eventsOf(b).some((m) => m.ev.action === 'keep')).toBe(false);
+    a.session.sendToolEvent(2, { tool: 'measure', action: 'remove', series: 3 });
+    expect(w.applied().at(-1)?.removed).toMatch(/made-/);
     w.finish();
   });
 });

@@ -1,6 +1,7 @@
 import { admit, joinSession, type AdmissionHost } from './gmSessionAdmission';
 import { cancelReissue, playerView, presenceOf, sameName, setClient, type Entry, type LinkState } from './gmSessionEntries';
 import { SESSION_LIMITS, type Admission, type GmSessionOptions, type PlayerStatus, type SessionHandler, type SessionPlayer } from './gmSessionTypes';
+import type { SavedPlayer } from './hostRoster';
 import { decodeControl, encodeControl, PLAYER_MESSAGE_TYPES, type ControlMessage, type DenyReason, type DeviceProof } from './protocol';
 import { channelPort } from './transport/channelPort';
 import type { ChannelPort, HostTransport, PeerLink, Unsubscribe } from './transport/types';
@@ -48,6 +49,45 @@ export class GmSession {
 
   getPlayers(): SessionPlayer[] {
     return [...this.entries.values()].map((entry) => playerView(this.entries, entry));
+  }
+
+  /**
+   * Brings back the players of a past hosting of this table, as disconnected ones: a join with their saved key
+   * takes the entry over (its id, so its tokens and scene) without asking, and one with a person id and the same
+   * device is checked by the owner as before. Waiting players are not saved, so none come back.
+   */
+  restore(players: readonly SavedPlayer[]): void {
+    if (this.stopped) return;
+    for (const saved of players) {
+      if (this.entries.has(saved.playerId)) continue;
+      this.entries.set(saved.playerId, {
+        player: {
+          playerId: saved.playerId, name: saved.name, status: 'gone',
+          ...(saved.client ? { client: saved.client } : {}),
+          ...(saved.personId ? { personId: saved.personId } : {}),
+        },
+        playerKey: saved.playerKey,
+        link: null,
+        lastPong: Date.now(),
+        requestTimer: null,
+        device: saved.device ?? null,
+        table: null,
+        earlier: null,
+      });
+    }
+    this.changed();
+  }
+
+  /** The players as they save: everyone but a waiting one, with the key and proof a rejoin is matched by. */
+  savedPlayers(): SavedPlayer[] {
+    return [...this.entries.values()].filter((entry) => entry.player.status !== 'pending').map((entry) => ({
+      playerId: entry.player.playerId,
+      name: entry.player.name,
+      playerKey: entry.playerKey,
+      ...(entry.player.personId ? { personId: entry.player.personId } : {}),
+      ...(entry.player.client ? { client: entry.player.client } : {}),
+      ...(entry.device ? { device: entry.device } : {}),
+    }));
   }
 
   /** Admits a waiting player; `admission` gives them a person id and tells them with the table proof. */
@@ -111,7 +151,12 @@ export class GmSession {
     return entry?.player.status === 'admitted' && entry.link ? channelPort(entry.link, 'assets') : null;
   }
 
-  stop(): void {
+  /**
+   * Ends the session. With `announce` (a deliberate stop) every player is told (`bye ended`), so their join shows
+   * "the GM ended it" and does not retry. Without it (a teardown — Atlas reloading, the binding going away) the
+   * links just close: a player who was in rides the drop out, retrying while the session is down.
+   */
+  stop(announce = true): void {
     if (this.stopped) return;
     this.stopped = true;
     if (this.pingTimer) window.clearInterval(this.pingTimer);
@@ -119,7 +164,7 @@ export class GmSession {
     for (const entry of this.entries.values()) this.closeRequest(entry);
     this.links.forEach(cancelReissue);
     for (const link of [...this.links.keys()]) {
-      link.send('control', encodeControl({ v: 1, type: 'bye', reason: 'ended' }));
+      if (announce) link.send('control', encodeControl({ v: 1, type: 'bye', reason: 'ended' }));
       link.close();
     }
     this.entries.clear();

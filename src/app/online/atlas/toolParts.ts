@@ -1,6 +1,8 @@
 /** Players' tokens, dice and lasers as hosted parts, over Atlas's `tokens`, `dice` and `lasers` (each exists only on an Atlas that has the capability). */
 import type { AtlasExtension, Character, DiceApi, LasersApi, MeasuresApi, SettingsApi, TokensApi, ViewId } from '@atlas-vtt/api-types';
 import type { OptionalParts } from '../hostedSession';
+import type { SessionPlayer } from '../GmSession';
+import type { ControlMessage } from '../protocol';
 import { TokenControlHost } from '../control/TokenControlHost';
 import { DiceHost, foldedRequest, SHEET_AWARE_DICE } from '../tools/DiceHost';
 import { DEFAULT_DICE_RULES, offeredDiceRules } from '../tools/physicalRolls';
@@ -12,6 +14,8 @@ import { PingRelay } from '../tools/PingRelay';
 import { TemplateHost } from '../tools/TemplateHost';
 import type { MapTemplate } from '../tools/templates';
 import type { SheetCard } from '../tools/sheetCards';
+import { TableLogHost } from '../tools/TableLogHost';
+import type { ExtTableLogApi } from '../../../connect/tableLogTypes';
 
 /** The tokens the GM assigns players, moved through Atlas's `tokens.move`; without `tokens` there is no host and no control list is sent. */
 export function tokenControlPart(tokens: Pick<TokensApi, 'move' | 'drag'>, movesOnTurn?: () => boolean): NonNullable<OptionalParts['tokenControl']> {
@@ -77,7 +81,7 @@ export function laserRelayPart(lasers: LasersApi, settings: Pick<SettingsApi, 'g
 }
 
 /** Players' measurements and drag rulers, and the GM's own, relayed over Atlas's `measures` (this Atlas's superset). */
-export function marksRelayPart(measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt'>, settings: Pick<SettingsApi, 'get'>): NonNullable<OptionalParts['marks']> {
+export function marksRelayPart(measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'create' | 'removeById' | 'createDrawing' | 'createText' | 'updateAnnotations' | 'removeAnnotations' | 'updateById' | 'idOfContent' | 'setAudience'>, settings: Pick<SettingsApi, 'get'>): NonNullable<OptionalParts['marks']> {
   return ({ session, projection, colors }) => new MarksRelay({
     session, projection, measures,
     ...(colors ? { colorOf: (playerId: string) => colors.colorOf(playerId) } : {}),
@@ -134,4 +138,59 @@ export function templateHostPart(lasers: LasersApi | null, coneAngle: (mapPath: 
       ? { show: (viewId: ViewId, templates: readonly MapTemplate[], mapPath: string, erase: (id: string) => void) => showTemplates.call(lasers, viewId, templates, coneAngle(mapPath || null), erase) }
       : {}),
   });
+}
+
+/** Unified TableLog (chat + rolls + whispers) hosted over Connect's P2P session using Atlas's `tableLog` capability. */
+export function tableLogHostPart(
+  atlas: Pick<AtlasExtension, 'views' | 'presentation' | 'on'>,
+  tableLog: ExtTableLogApi,
+  dice: DiceApi | null,
+): NonNullable<OptionalParts['tableLog']> {
+  return ({ session, projection, rollFor }) => {
+    const activeViewId = (): ViewId | null => {
+      const current = atlas.presentation.current();
+      return current?.viewId ?? atlas.views.active()?.viewId ?? null;
+    };
+    const host = new TableLogHost({
+      api: tableLog,
+      session,
+      projection,
+      activeViewId,
+      ...(rollFor ? { rollFor } : {}),
+      mapPathOfView: (viewId) => atlas.views.list().find((v) => v.viewId === viewId)?.mapPath ?? null,
+      ...(dice
+        ? {
+          rollGm: (formula, mapPath, flavor) => {
+            try {
+              dice.roll({ formula, mapPath, ...(flavor ? { abilityName: flavor } : {}) });
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        }
+        : {}),
+    });
+    const stops: Array<() => void> = [];
+    return {
+      start: () => {
+        host.start();
+        stops.push(
+          atlas.presentation.subscribe({ presented: () => host.syncView(), cleared: () => host.syncView() }),
+          atlas.on('map-loaded', () => host.syncView()),
+          atlas.on('map-closed', () => host.syncView()),
+        );
+      },
+      stop: () => {
+        stops.splice(0).forEach((stop) => stop());
+        host.stop();
+      },
+      playersChanged: (players: readonly SessionPlayer[]) => host.playersChanged(players),
+      onAdmitted: (player: SessionPlayer) => host.onAdmitted(player),
+      onLeft: (player: SessionPlayer) => host.onLeft(player),
+      onMessage: (player: SessionPlayer, message: ControlMessage) => host.onMessage(player, message),
+      takeRoll: (info) => host.takeRoll(info),
+      syncView: () => host.syncView(),
+    };
+  };
 }

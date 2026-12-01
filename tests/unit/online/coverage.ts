@@ -113,6 +113,8 @@ export const TEXT_FIELD_COVERAGE: CoverageTable<keyof TextElement> = {
   italic: SENT,
   rotation: SENT,
   scale: SENT,
+  by: SENT,
+  grants: SENT,
 };
 
 export const DRAWING_FIELD_COVERAGE: CoverageTable<keyof DrawingStroke> = {
@@ -125,6 +127,8 @@ export const DRAWING_FIELD_COVERAGE: CoverageTable<keyof DrawingStroke> = {
   width: SENT,
   opacity: SENT,
   icon: SENT,
+  by: SENT,
+  grants: SENT,
 };
 
 export const FOG_FIELD_COVERAGE: CoverageTable<KeysOfUnion<FogOperation>> = {

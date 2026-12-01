@@ -8,8 +8,8 @@ import { RemoteMarksLink } from '../../../../src/app/online/obsidian/remote/Remo
 import type { MeasuresApi, ViewId } from '@atlas-vtt/api-types';
 import type { ToolEvent } from '../../../../src/app/online/tools/marksMessages';
 
-const start = (series: number, x: number, y: number): ToolEvent => ({ k: 'measure-start', series, shape: 'ruler', x, y });
-const move = (series: number, x: number, y: number): ToolEvent => ({ k: 'measure-move', series, x, y });
+const start = (series: number, x: number, y: number): ToolEvent => ({ tool: 'measure', action: 'start', series, shape: 'ruler', x, y });
+const move = (series: number, x: number, y: number): ToolEvent => ({ tool: 'measure', action: 'move', series, x, y });
 
 describe('RemoteMarksLink - tool calls at their place in their run', () => {
   beforeEach(() => { vi.useFakeTimers(); });

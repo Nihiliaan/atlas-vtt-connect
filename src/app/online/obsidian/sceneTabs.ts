@@ -1,12 +1,14 @@
 import type { App } from 'obsidian';
 import type { AtlasApi, AtlasExtension, RemoteView } from '@atlas-vtt/api-types';
 import { need } from '../../../connect/capabilities';
+import { tableLogApiOf } from '../../../connect/tableLogTypes';
 import { openSharedFromView } from '../sharing/sharedFromView';
 import { LASER_PALETTE } from '../tools/laserColors';
 import { DICE_LIMITS } from '../tools/toolMessages';
 import { OnlineJoinService } from './OnlineJoinService';
-import { ONLINE_SCENE_TITLE, openOnlineSceneTab } from './onlineSceneTab';
 import { RemoteSceneClient } from './remote/RemoteSceneClient';
+
+export const ONLINE_SCENE_TITLE = 'Online scene';
 
 /** The remote views a client shows the session in; `reuse` may hand back one already attached. */
 const attached = new WeakSet<RemoteView>();
@@ -24,6 +26,7 @@ function attachRemoteScene(app: App, api: AtlasApi, atlas: AtlasExtension, view:
   const client = service ? new RemoteSceneClient({
     view, service, lasers: need(api, atlas, 'lasers'), ui: need(api, atlas, 'ui'), laserColor: laserColorOf(api, atlas),
     measures: need(api, atlas, 'measures'),
+    tableLog: tableLogApiOf(api, atlas),
     openShared: () => openSharedFromView(app),
   }) : null;
   if (!client?.attach()) {
@@ -37,18 +40,19 @@ function attachRemoteScene(app: App, api: AtlasApi, atlas: AtlasExtension, view:
 
 /**
  * Opens the tab that shows the joined session: Atlas's own remote view (API 1.12) when this Atlas has the
- * `remote-view` capability, drawn by Atlas with the player's tools and dice. On every other Atlas, or when the
- * remote view cannot open, the tab is Connect's own Canvas 2D scene (`CanvasSceneView`).
+ * `remote-view` capability, drawn by Atlas with the player's tools and dice. Returns `false` when the remote
+ * view is unavailable or fails to open (caller handles auto-retry without showing any fallback view).
  */
-export async function openSceneTab(app: App, api: AtlasApi, atlas: AtlasExtension): Promise<void> {
+export async function openSceneTab(app: App, api: AtlasApi, atlas: AtlasExtension): Promise<boolean> {
   const remoteViews = api.has('remote-view') ? atlas.remoteViews : undefined;
-  if (!remoteViews) return openOnlineSceneTab(app);
+  if (!remoteViews) return false;
   let view: RemoteView;
   try {
     view = await remoteViews.open({ title: ONLINE_SCENE_TITLE, icon: 'network', reuse: true, maxDice: DICE_LIMITS.dicePerRoll });
   } catch (error) {
-    console.error('[Atlas VTT Connect] The remote view did not open; showing the Canvas scene:', error);
-    return openOnlineSceneTab(app);
+    console.error('[Atlas VTT Connect] The remote view did not open:', error);
+    return false;
   }
   attachRemoteScene(app, api, atlas, view);
+  return true;
 }

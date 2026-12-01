@@ -33,7 +33,7 @@ import { isInSession, joinedSessionStore } from './joinedSessionStore';
 import { keyPerHost } from './keyPerHost';
 import { JOIN_PROBLEM_TEXT, type JoinProblem, type OnlineSceneSink, type RemoteImages } from './onlineJoinTypes';
 import { decodeToObjectUrls, urlsOf } from './objectUrlImages';
-import { openOnlineSceneTab } from './onlineSceneTab';
+import { SceneRetryPrompt } from './sceneRetryPrompt';
 import type { MiniPainter } from '../view/minis/miniLayer';
 import type { PlayerBoardFactory } from './playerBoardContract';
 
@@ -50,8 +50,8 @@ export interface OnlineJoinDeps {
   decode?: ImageDecoder;
   /** Tests driven by fake timers pass a hash that resolves at once. */
   hash?: Hasher;
-  /** Opens the scene tab; its view attaches itself. */
-  openSceneTab?: () => Promise<void>;
+  /** Opens the scene tab; its view attaches itself. Returns `false` when unavailable or failed. */
+  openSceneTab?: () => Promise<boolean | void>;
   isHosting?: () => boolean;
   identityCrypto?: IdentityCrypto;
   /** This device's keys per table; Obsidian's local storage unless a test passes its own. */
@@ -64,6 +64,25 @@ export interface OnlineJoinDeps {
 
 type JoinSettings = Pick<ConnectSettingsStore, 'get' | 'set' | 'onChange'>;
 
+/** How long a binding teardown's suspend window lasts: past the dying views' goodbyes (some arrive late, after the next binding is up), not so long that a player's own tab close is swallowed for long. */
+const BINDING_SUSPEND_MS = 30_000;
+/**
+ * How long after a binding comes back the lost scene tab reopens. Atlas's own layout is still settling right after
+ * its reload — a view opened inside that window dies in the scene's recovery (measured: the tab was gone within a
+ * second, again and again) — while a view opened a beat later lives.
+ */
+const REOPEN_DELAY_MS = 2_000;
+/**
+ * How long a dying tab's goodbye waits before it leaves the session. Atlas's views are destroyed *before* its
+ * `api-unload` event (measured: ~10 ms earlier), so the leave that a closing view calls runs ahead of the suspend
+ * that should catch it — a beat of delay lets the suspend win, while a player's own tab close leaves half a
+ * second later all the same.
+ */
+const LEAVE_DELAY_MS = 500;
+
+/** Where the last join is kept (its link and name): the Join command tries it again before showing the dialog. */
+const LAST_JOIN_STORAGE = 'atlas-vtt-connect:last-join';
+
 export class OnlineJoinService {
   private static readonly instances = new WeakMap<App, OnlineJoinService>();
   static forApp(app: App): OnlineJoinService | undefined {
@@ -71,7 +90,15 @@ export class OnlineJoinService {
   }
 
   private joined: Joined | null = null;
+  /** Until when a dying tab's goodbye is ignored (a binding teardown suspended the session); 0 for never. */
+  private suspendLeaveUntil = 0;
+  /** A delayed goodbye (`scheduleLeave`), waiting to see whether a suspend catches it. */
+  private scheduledLeave: number | null = null;
+  /** Set by `dispose` (Connect itself unloading): even a suspended session ends now. */
+  private disposing = false;
   private sink: OnlineSceneSink | null = null;
+  private readonly tableLogListeners = new Set<(payload: unknown) => void>();
+  private tableLogBacklog: unknown[] = [];
   private cache: AssetCache | null = null;
   /** The last "Keep online images" setting seen: other settings changing must not touch the storage. */
   private keepImages: boolean;
@@ -80,7 +107,9 @@ export class OnlineJoinService {
   private readonly openStore: NonNullable<OnlineJoinDeps['openStore']>;
   private readonly decode: ImageDecoder;
   private readonly hash: Hasher | undefined;
-  private readonly openSceneTab: () => Promise<void>;
+  /** The current binding's scene tab opener (`startJoining`); returns `false` while none is bound. */
+  private openSceneTab: () => Promise<boolean | void>;
+  private readonly retryPrompt: SceneRetryPrompt;
   private readonly isHosting: () => boolean;
   private readonly stopSettings: () => void;
   private readonly identityCrypto: IdentityCrypto;
@@ -113,7 +142,8 @@ export class OnlineJoinService {
     this.openStore = deps.openStore ?? openIndexedDbImageStore;
     this.decode = deps.decode ?? decodeToObjectUrls;
     this.hash = deps.hash;
-    this.openSceneTab = deps.openSceneTab ?? ((): Promise<void> => openOnlineSceneTab(app));
+    this.openSceneTab = deps.openSceneTab ?? ((): Promise<boolean> => Promise.resolve(false));
+    this.retryPrompt = new SceneRetryPrompt(() => this.tryOpenSceneTab());
     this.isHosting = deps.isHosting ?? ((): boolean => {
       const status = onlineSessionStore.getState().status;
       return status === 'starting' || status === 'hosting';
@@ -128,6 +158,7 @@ export class OnlineJoinService {
       clientVersion,
       shareHandler: () => this.shareHandler,
       playerColor: () => this.playerColor(),
+      tableLog: (payload) => this.pushTableLog(payload),
       boardOffered: (joined) => this.askBoard(joined),
     };
     // Switching keeping off deletes the stored images at once, joined or not.
@@ -173,6 +204,12 @@ export class OnlineJoinService {
     this.leave();
     // Not remembered means not kept: the name is cleared, so it is not offered again.
     this.settings.set({ playerName: remember ? cleaned : '', rememberPlayerName: remember });
+    // The Join command offers this join again ("rejoin last"): kept on this device, never in the vault.
+    try {
+      this.app.saveLocalStorage(LAST_JOIN_STORAGE, { link, name: cleaned });
+    } catch {
+      // Without local storage the Join dialog opens as before.
+    }
     const loader = new AssetLoader({
       cache: this.imageCache(), decode: this.decode, ...(this.hash ? { hash: this.hash } : {}),
       models: () => this.minis() !== null,
@@ -198,14 +235,123 @@ export class OnlineJoinService {
       new Notice(JOIN_PROBLEM_TEXT.hosting);
       return 'hosting';
     }
+    // A rejoin: the retries go on from the first failure too, for the GM's side may still be coming back.
+    joined.resuming = true;
     this.startSession(joined);
     return null;
+  }
+
+  /** A binding came back after an Atlas reload: a lost join starts again (a rejoin, with retries). */
+  autoResume(): boolean {
+    const joined = this.joined;
+    const state = joined?.session?.state;
+    if (!joined || !state) return false;
+    // Only a join the GM's side may simply be missing starts again; an ended, replaced or denied one stays ended.
+    if (state.status !== 'lost' || (state.reason !== 'unreachable' && state.reason !== 'connection-lost')) return false;
+    joined.resuming = true;
+    this.startSession(joined);
+    return true;
+  }
+
+  /** A binding is going away (Atlas reloading): the dying tabs' goodbyes are ignored for a while, so the session outlives them. */
+  suspend(): void {
+    this.suspendLeaveUntil = Date.now() + BINDING_SUSPEND_MS;
+  }
+
+  /** A closing tab's goodbye, a beat late: the suspend that a binding teardown announces right after can still catch it. */
+  scheduleLeave(): void {
+    if (this.scheduledLeave !== null) return;
+    this.scheduledLeave = window.setTimeout(() => {
+      this.scheduledLeave = null;
+      this.leave();
+    }, LEAVE_DELAY_MS);
+  }
+
+  /** A binding came back after an Atlas reload: a join whose tab died with it (a remote view) opens one again. */
+  prepareRebind(): void {
+    // The suspend window runs out on its own: a late goodbye from a dying view still lands inside it.
+    const joined = this.joined;
+    if (!joined || this.sink !== null) return;
+    joined.opened = false;
+    // Still admitted (the GM never went away): the tab is due — but a beat later, once Atlas's own layout has
+    // settled. A view opened inside the reload's settling window dies in the scene's recovery.
+    if (joined.session?.state.status === 'admitted') {
+      window.setTimeout(() => {
+        if (this.joined !== joined || this.sink !== null) return;
+        joined.opened = true;
+        this.reopen();
+      }, REOPEN_DELAY_MS);
+    }
+  }
+
+  /** The scene tab opener of the binding being made now; null clears it so reopens wait for a binding. */
+  useSceneTabOpener(opener: (() => Promise<boolean | void>) | null): void {
+    this.openSceneTab = opener ?? ((): Promise<boolean> => Promise.resolve(false));
+  }
+
+  /**
+   * The Join command: first it tries the room this device was last in. A session that is still going gets its
+   * picture back (the tab died with a reload, or was closed); a kept join starts again, recognized by the GM
+   * (their roster keeps the player), and with the retry ladder of a rejoin. `'none'` says the dialog is due
+   * (nothing kept, a bad kept link, or this device hosts).
+   */
+  rejoinLast(): 'rejoined' | 'shown' | 'none' {
+    if (isInSession(joinedSessionStore.getState())) {
+      this.reopen();
+      return 'shown';
+    }
+    if (this.isHosting()) return 'none';
+    let last: { link: string; name: string } | null = null;
+    try {
+      const value = this.app.loadLocalStorage(LAST_JOIN_STORAGE) as unknown;
+      if (typeof value === 'object' && value !== null
+        && typeof (value as { link?: unknown }).link === 'string' && typeof (value as { name?: unknown }).name === 'string') {
+        last = { link: (value as { link: string }).link, name: (value as { name: string }).name };
+      }
+    } catch {
+      return 'none';
+    }
+    if (!last) return 'none';
+    if (this.join(last.link, last.name, true) !== null) return 'none';
+    // A rejoin of a room the GM may not have back yet: its retries go on from the first failure.
+    if (this.joined) this.joined.resuming = true;
+    return 'rejoined';
+  }
+
+  /** Reopens the scene tab of the session this device is in. */
+  private reopen(): void {
+    this.tryOpenSceneTab();
+  }
+
+  /** Attempts to open the scene tab; schedules an auto-retry Notice with manual controls if fallback is triggered. */
+  private tryOpenSceneTab(): void {
+    const joined = this.joined;
+    if (!joined || joined.session?.state.status !== 'admitted') return;
+    void this.openSceneTab().then((opened) => {
+      if (this.joined !== joined || joined.session?.state.status !== 'admitted') return;
+      if (opened !== false) {
+        this.retryPrompt.clear();
+        return;
+      }
+      this.retryPrompt.schedule();
+    }).catch((error: unknown) => {
+      console.error('[Atlas VTT Connect] Could not open the online scene:', error);
+      if (this.joined === joined && joined.session?.state.status === 'admitted') {
+        this.retryPrompt.schedule();
+      }
+    });
   }
 
   /** Leaves the session: says bye, frees its images and closes its tab. */
   leave(): void {
     const joined = this.joined;
     if (!joined) return;
+    // A binding teardown (Atlas reloading) killed the tab that called this: within the suspend window the tab's
+    // goodbye does not end the session, which goes on without it until a binding picks it up again. Connect's own
+    // unload (`dispose`) clears the window first, so it still ends the session.
+    if (Date.now() < this.suspendLeaveUntil && !this.disposing) return;
+    this.retryPrompt.clear();
+    if (this.scheduledLeave !== null) { window.clearTimeout(this.scheduledLeave); this.scheduledLeave = null; }
     this.joined = null;
     if (joined.ids.identity) this.identityListeners.forEach((listener) => listener(null));
     joined.session?.stop();
@@ -281,6 +427,20 @@ export class OnlineJoinService {
     return this.joined?.session?.sendTokenMove(tokenId, x, y) ?? false;
   }
 
+  /** Sends a player-initiated token edit (`edit` permission). */
+  sendTokenEdit(
+    tokenId: string,
+    changes: {
+      conditions?: string[];
+      resources?: Record<string, { value: number; max?: number }>;
+      rotation?: number;
+      ringColor?: string;
+      showNameplate?: boolean;
+    },
+  ): boolean {
+    return this.joined?.session?.sendTokenEdit(tokenId, changes) ?? false;
+  }
+
   /** Says where the player's pointer has a token of theirs while a drag lasts (`token-drag`); false when it cannot go. */
   sendTokenDrag(tokenId: string, x: number, y: number, phase: TokenDragWirePhase): boolean {
     return this.joined?.session?.sendTokenDrag(tokenId, x, y, phase) ?? false;
@@ -288,6 +448,36 @@ export class OnlineJoinService {
 
   sendDiceRoll(dice: DiceSelection, modifier: number, advantage?: AdvantageSide): boolean {
     return this.joined?.session?.sendDiceRoll(dice, modifier, advantage) ?? false;
+  }
+
+  /** Subscribes to native `TableLog` payloads from the GM, replaying any buffered snapshot/deltas first. */
+  onTableLog(listener: (payload: unknown) => void): () => void {
+    this.tableLogListeners.add(listener);
+    for (const payload of this.tableLogBacklog) listener(payload);
+    return () => this.tableLogListeners.delete(listener);
+  }
+
+  /** Sends a native `TableLog` action (`chat`, `chat-edit`, `chat-remove`, `react`, `log-roll`) to the GM. */
+  sendTableLogAction(action: Record<string, unknown>): boolean {
+    return this.joined?.session?.sendTableLogAction(action) ?? false;
+  }
+
+  playerId(): string | null {
+    return this.joined?.session?.state.playerId ?? null;
+  }
+
+  playerName(): string {
+    return this.joined?.name ?? 'Player';
+  }
+
+  private pushTableLog(payload: unknown): void {
+    if (typeof payload === 'object' && payload !== null && (payload as { t?: unknown }).t === 'log') {
+      this.tableLogBacklog = [payload];
+    } else {
+      this.tableLogBacklog.push(payload);
+      if (this.tableLogBacklog.length > 100) this.tableLogBacklog.shift();
+    }
+    for (const listener of this.tableLogListeners) listener(payload);
   }
 
   /** Sends dice the player threw on Tabletop's board; false when the GM takes none or it cannot go. */
@@ -355,6 +545,9 @@ export class OnlineJoinService {
 
   /** The plugin unloads. */
   dispose(): void {
+    this.disposing = true;
+    this.suspendLeaveUntil = 0;
+    if (this.scheduledLeave !== null) { window.clearTimeout(this.scheduledLeave); this.scheduledLeave = null; }
     this.leave();
     this.releaseCache();
     this.stopSettings();
@@ -403,9 +596,7 @@ export class OnlineJoinService {
     if (state.status === 'admitted') void this.verify(joined);
     if (state.status !== 'admitted' || joined.opened) return;
     joined.opened = true;
-    this.openSceneTab().catch((error: unknown) => {
-      console.error('[Atlas VTT Connect] Could not open the online scene:', error);
-    });
+    this.tryOpenSceneTab();
   }
 
   /** Takes the identity from the GM's table proof, once per join. */

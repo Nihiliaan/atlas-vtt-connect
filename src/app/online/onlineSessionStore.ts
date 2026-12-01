@@ -1,8 +1,14 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { TokenControl } from './control/TokenControl';
+import type { TokenPermission } from './control/tokenPermissions';
 import type { SessionPlayer } from './GmSession';
 import type { JoinIdentity } from './sharing/people/IdentityDesk';
 import type { TabKey } from './split/tabKey';
+
+export interface TokenPermissionGrantHost {
+  grantPermission(viewId: string, tokenId: string, playerId: string, perm: TokenPermission, granted: boolean): void;
+  grantAllPermissions(viewId: string, tokenId: string, playerId: string, granted: boolean): void;
+}
 
 export interface OnlineSessionState {
   status: 'idle' | 'starting' | 'hosting' | 'error';
@@ -12,6 +18,8 @@ export interface OnlineSessionState {
   error: string | null;
   /** Who may move which token while hosting; null otherwise. The token menu reads it. */
   tokenControl: TokenControl | null;
+  /** Host controller for granting/revoking orthogonal permissions with lock/key rotation. */
+  tokenControlHost: TokenPermissionGrantHost | null;
   /** Who each waiting Obsidian player is, by player id, once their device proof checked. */
   requests: Record<string, JoinIdentity>;
   /** Split party (spec 4): `on` while hosting on an Atlas with scene tabs, `unsupported` otherwise (D12). */
@@ -24,7 +32,7 @@ export interface OnlineSessionState {
 }
 
 const INITIAL_STATE: OnlineSessionState = {
-  status: 'idle', peerId: null, joinUrl: null, players: [], error: null, tokenControl: null, requests: {},
+  status: 'idle', peerId: null, joinUrl: null, players: [], error: null, tokenControl: null, tokenControlHost: null, requests: {},
   split: 'unsupported', assignments: {}, assignedCount: 0, scenesInUse: 0,
 };
 

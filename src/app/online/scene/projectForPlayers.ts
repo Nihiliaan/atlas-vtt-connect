@@ -58,6 +58,8 @@ export interface ProjectionContext {
   collectionGrid?: CollectionGridDefaults | null;
   /** The cone angle the GM's measure tool opens on this map (`mapConeAngle`); without it, the collection's grid defaults decide. */
   coneAngle?: number;
+  /** The target player's session id, used to filter per-player annotation permissions. */
+  playerId?: string;
   /**
    * The resources of the map's collection, which decide the bars players see (`projectBars`); without
    * them nothing is shown, so a map whose collection is unknown shows no resource.
@@ -132,8 +134,8 @@ export function projectForPlayers(state: ProjectionInput, context: ProjectionCon
     tokens,
     // The darkness goes last, over the GM's fog: what the GM erased stays dark where the lighting hides it.
     fog: lighting ? { ...fog, ...lighting.darkness.fog } : fog,
-    texts: closed ? {} : projectTexts(objects?.texts, visible),
-    drawings: closed ? {} : projectDrawings(objects?.drawings, visible, memo),
+    texts: closed ? {} : projectTexts(objects?.texts, visible, context.playerId),
+    drawings: closed ? {} : projectDrawings(objects?.drawings, visible, memo, context.playerId),
     widgets: curtained ? [] : projectWidgets(state, context.rules),
     initiative: curtained ? null : initiative,
     measurement: projectMeasurement(context.collectionGrid ?? null, state.grid, context.coneAngle),

@@ -38,6 +38,8 @@ export function atlasText(id: string, text: PlayerText): TextElement {
     italic: text.italic,
     rotation: text.rotation,
     scale: text.scale,
+    ...(text.by !== undefined ? { by: text.by } : {}),
+    ...(text.grants !== undefined ? { grants: { ...text.grants } } : {}),
   };
 }
 
@@ -52,5 +54,7 @@ export function atlasDrawing(id: string, drawing: PlayerDrawing): DrawingStroke 
     width: drawing.width,
     opacity: drawing.opacity,
     ...(drawing.icon !== null ? { icon: drawing.icon } : {}),
+    ...(drawing.by !== undefined ? { by: drawing.by } : {}),
+    ...(drawing.grants !== undefined ? { grants: { ...drawing.grants } } : {}),
   };
 }

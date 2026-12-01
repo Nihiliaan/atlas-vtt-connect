@@ -120,6 +120,13 @@ function playerName(rolledBy: string): string {
   return rolledBy.trim().toLowerCase() === GM_ROLLER_NAME.toLowerCase() ? `${GM_ROLLER_NAME} (player)` : rolledBy;
 }
 
+export interface DiceLogSinkInfo {
+  readonly who: string;
+  readonly result: DiceRollResult;
+  readonly token: string | null;
+  readonly shared: boolean;
+}
+
 export class DiceHost implements SessionHandler {
   private readonly limit = new RateLimit(DICE_LIMITS.rollsPerSecond);
   /** The latest rolls, newest first. */
@@ -128,8 +135,14 @@ export class DiceHost implements SessionHandler {
   private rolling: { playerId: string; name: string } | null = null;
   private readonly stops: Array<() => void> = [];
   private sheets: SheetRollLabels | null = null;
+  private logSink: ((info: DiceLogSinkInfo) => void) | null = null;
 
   constructor(private readonly options: DiceHostOptions) {}
+
+  /** Optional sink notified on every roll (including unshared GM rolls) for the unified `TableLogHost`. */
+  setLogSink(sink: ((info: DiceLogSinkInfo) => void) | null): void {
+    this.logSink = sink;
+  }
 
   /** The sheets players' physical sheet rolls are named from; without them such a roll is ignored. */
   useSheets(sheets: SheetRollLabels | null): void {
@@ -227,15 +240,23 @@ export class DiceHost implements SessionHandler {
   }
 
   private rolled(result: DiceRollResult): void {
+    const gmShared = this.options.gmRollsShared?.() ?? true;
+    const { rolling } = this;
+    const rolledBy = rolling && result.rolledBy === rolling.name ? rolling.playerId : null;
+    const shared = rolledBy !== null || gmShared;
+    this.logSink?.({
+      who: rolledBy ?? 'gm',
+      result,
+      token: result.source?.type === 'statblock' && result.source.tokenId ? result.source.tokenId : null,
+      shared,
+    });
     // The GM's own rolls are private unless the GM shares them; a roll made for a player is always the table's.
-    if (!result.rolledBy && !(this.options.gmRollsShared?.() ?? true)) return;
+    if (!result.rolledBy && !gmShared) return;
     // A roll from a player's sheet reads "Anna: Dagger" in the players' log, as Atlas's toast names its ability.
     const ability = result.rolledBy ? result.source?.abilityName?.trim() : undefined;
     const roller = result.rolledBy ? playerName(result.rolledBy) : GM_ROLLER_NAME;
     const base = diceLogEntry(result, ability ? `${roller}: ${ability}` : roller);
     if (!base) return;
-    const { rolling } = this;
-    const rolledBy = rolling && result.rolledBy === rolling.name ? rolling.playerId : null;
     const { projection } = this.options;
     // D7: a player's roll names the roller's scene while more than one is in use; a GM roll never does.
     const scene = rolledBy !== null && projection.scenesInUse() > 1 ? cleanSceneLabel(projection.slotOf(rolledBy)?.name) : undefined;

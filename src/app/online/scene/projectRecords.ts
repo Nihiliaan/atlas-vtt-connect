@@ -130,12 +130,39 @@ export function fogTruncated(fog: Readonly<Record<string, FogOperation>> | undef
  * A text players may see: only when `visible` shows every part of it, as the GM draws it and as players would
  * (the wire's clamped size can be larger); null otherwise or without a position.
  */
-export function projectText(text: TextElement, visible: Shows): PlayerText | null {
+type AnnotationGrant = 'hidden' | 'visible' | 'write' | 'owner';
+
+function annotationGrantsOf(raw: unknown): Record<string, AnnotationGrant> | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const out: Record<string, AnnotationGrant> = {};
+  let any = false;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (v === 'hidden' || v === 'visible' || v === 'write' || v === 'owner') {
+      out[k] = v;
+      any = true;
+    }
+  }
+  return any ? out : undefined;
+}
+
+function annotationHiddenFor(record: { hidden?: boolean; by?: unknown; grants?: unknown }, playerId: string | undefined): boolean {
+  const grants = record.grants as Record<string, unknown> | undefined;
+  if (playerId && (grants?.[playerId] === 'owner' || (record.by === playerId && grants?.[playerId] === undefined))) return false;
+  if (record.hidden === true) return true;
+  if (!playerId) return false;
+  return grants?.[playerId] === 'hidden';
+}
+
+export function projectText(text: TextElement, visible: Shows, playerId?: string): PlayerText | null {
+  if (annotationHiddenFor(text, playerId)) return null;
   const x = finiteOrNull(text.x, SCENE_RANGES.coordinate);
   const y = finiteOrNull(text.y, SCENE_RANGES.coordinate);
   if (x === null || y === null || !visible.shows(textBounds(text))) return null;
   const sent = textOnWire(text, x, y);
-  return visible.shows(textBounds(sent as unknown as TextElement)) ? sent : null;
+  if (!visible.shows(textBounds(sent as unknown as TextElement))) return null;
+  const by = typeof (text as { by?: unknown }).by === 'string' ? (text as { by: string }).by : undefined;
+  const grants = annotationGrantsOf((text as { grants?: unknown }).grants);
+  return { ...sent, ...(by !== undefined && { by }), ...(grants !== undefined && { grants }) };
 }
 
 function textOnWire(text: TextElement, x: number, y: number): PlayerText {
@@ -160,8 +187,8 @@ function textOnWire(text: TextElement, x: number, y: number): PlayerText {
   };
 }
 
-export function projectTexts(texts: Readonly<Record<string, TextElement>> | undefined, visible: Shows): Record<string, PlayerText> {
-  return projectRecord(texts, (text) => projectText(text, visible));
+export function projectTexts(texts: Readonly<Record<string, TextElement>> | undefined, visible: Shows, playerId?: string): Record<string, PlayerText> {
+  return projectRecord(texts, (text) => projectText(text, visible, playerId));
 }
 
 /** A drawing's shape with its points simplified; null without points. Fog is checked by the caller. */
@@ -184,10 +211,17 @@ export function projectDrawings(
   drawings: Readonly<Record<string, DrawingStroke>> | undefined,
   visible: Shows,
   memo: ProjectionMemo,
+  playerId?: string,
 ): Record<string, PlayerDrawing> {
   // The drawing as players draw it (its simplified points, its clamped width) must be shown whole.
   return projectRecord(drawings, (stroke) => {
+    if (annotationHiddenFor(stroke, playerId)) return null;
     const drawing = memoized(memo.drawings, stroke, projectDrawingShape);
-    return drawing && visible.shows(drawingBounds(drawing)) ? drawing : null;
+    if (!drawing || !visible.shows(drawingBounds(drawing))) return null;
+    const by = typeof (stroke as { by?: unknown }).by === 'string' ? (stroke as { by: string }).by : undefined;
+    const grants = annotationGrantsOf((stroke as { grants?: unknown }).grants);
+    return by !== undefined || grants !== undefined
+      ? { ...drawing, ...(by !== undefined && { by }), ...(grants !== undefined && { grants }) }
+      : drawing;
   });
 }

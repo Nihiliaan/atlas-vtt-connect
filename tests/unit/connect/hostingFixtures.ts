@@ -3,6 +3,9 @@ import type { Command, Plugin } from 'obsidian';
 import type { AtlasCapability } from '@atlas-vtt/api-types';
 import { MemoryNetwork } from '../../fake/MemoryTransport';
 import { decodeControl, encodeControl, type ControlMessage } from '../../../src/app/online/protocol';
+import { OnlineJoinService } from '../../../src/app/online/obsidian/OnlineJoinService';
+import { localHostRosterStore } from '../../../src/app/online/hostRoster';
+import { memoryKeyValueStore } from '../../../src/app/online/sharing/identity/deviceKeys';
 import { AtlasLink } from '../../../src/connect/atlasLink';
 import { sharingLifetime } from '../../../src/app/online/sharing/sharingLifetime';
 import { startConnect, type ConnectOptions } from '../../../src/connect/startConnect';
@@ -93,13 +96,17 @@ export function connected(capabilities: AtlasCapability[] = HOSTING, gate?: Prom
   const requests: Array<(allow: boolean) => void> = [];
   /** What each binding said about sharing (`ConnectOptions.sharing`). */
   const sharing: Array<boolean | null> = [];
-  // As main.ts does in onload: heard for the plugin's lifetime.
+  // As main.ts does in onload: heard for the plugin's lifetime, and the join service is the plugin's too (a joined
+  // session outlives a binding). The roster goes to memory, so tests stay hermetic.
   const lifetime = sharingLifetime(connect.plugin);
+  const joins = new OnlineJoinService(app, memorySettings(), '0.1.0', { ...(playerKeys ? { playerKeyFor: playerKeys } : {}) });
+  connect.plugin.register(() => joins.dispose());
   new AtlasLink(connect.plugin, (extension, api) => startConnect(connect.plugin, extension, api, {
     settings: memorySettings(),
     sharing: (available) => { sharing.push(available); },
     lifetime,
-    ...(playerKeys ? { playerKeys } : {}),
+    joins,
+    hostRoster: localHostRosterStore(memoryKeyValueStore()),
     hosting: {
       createHost: async () => memoryHost,
       table: async () => null,

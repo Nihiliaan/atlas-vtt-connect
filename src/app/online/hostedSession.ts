@@ -9,6 +9,7 @@ import type { ViewsApi } from '@atlas-vtt/api-types';
 import { Notice } from 'obsidian';
 import { AssetServer } from './assets/AssetServer';
 import type { TokenControl } from './control/TokenControl';
+import type { TokenPermissionGrantHost } from './onlineSessionStore';
 import { GmSession, type SessionPlayer } from './GmSession';
 import { buildJoinUrl, parseJoinFragment } from './joinLink';
 import { createOnlineLog, loggedSession, logPresentedScene } from './onlineLog';
@@ -30,20 +31,24 @@ import type { ImageFiles, SceneSession } from './scene/sceneContracts';
 import type { TabScenes } from './atlas/tabScenes';
 import { SceneAssignments } from './split/SceneAssignments';
 import { syncSplitState } from './splitStore';
+import type { HostRosterStore } from './hostRoster';
 import type { IdentityCrypto, TableIdentity } from './sharing/identity/identityCrypto';
 import { hostedTable, tableReissuer, type HostedTable } from './sharing/identity/reissue';
 import { HostIdentity } from './sharing/people/hostIdentity';
 import { IdentityDesk } from './sharing/people/IdentityDesk';
 import type { PeopleBook } from './sharing/people/PeopleBook';
 import type { PeerServerOptions } from './transport/PeerTransport';
+import { stableHostId } from './transport/peerOptions';
 import type { HostTransport } from './transport/types';
 import type { JoinRequestInfo } from './ui/joinRequestNotice';
-import type { SheetRollExtras, SheetRollLabels } from './tools/DiceHost';
+import type { DiceLogSinkInfo, SheetRollExtras, SheetRollLabels } from './tools/DiceHost';
 import type { OfferedDiceRules } from './tools/toolMessages';
 import { ArViewRelay } from './tools/ArViewRelay';
 
 const BAD_PAGE_URL = "The player page address in Connect for Atlas VTT's settings isn't a valid web address.";
 const RELAY_TOO_LONG = 'Your relay (TURN) settings are too long for a join link — remove some.';
+/** How long after the last players or tokens change the roster saves. */
+const ROSTER_SAVE_MS = 2_000;
 
 /** Sharing joins a hosted session that has a table; `started` returns what stops it. */
 export interface HostedSharingHooks {
@@ -71,12 +76,18 @@ export interface HostedPart {
 /** Parts later features bring; each is started only when given. */
 export interface OptionalParts {
   /** Players move the tokens the GM assigns them, through Atlas's `tokens.move`. Without it nobody controls a token. */
-  tokenControl?: (context: HostedContext) => HostedPart & { readonly control: TokenControl };
+  tokenControl?: (context: HostedContext) => HostedPart & { readonly control: TokenControl } & Partial<TokenPermissionGrantHost>;
   /** Players' dice, rolled and logged through Atlas's dice (B7). Without it players cannot roll. */
   dice?: (context: HostedContext) => HostedPart & {
     rollFor?: (player: SessionPlayer, formula: string, extras?: SheetRollExtras) => boolean;
     /** Names players' physical sheet rolls from the sheets part. */
     useSheets?: (sheets: SheetRollLabels | null) => void;
+    setLogSink?: (sink: ((info: DiceLogSinkInfo) => void) | null) => void;
+  };
+  /** Unified TableLog (chat + rolls + whispers) powered by Atlas's `tableLog` capability. */
+  tableLog?: (context: HostedContext & { rollFor?: (player: SessionPlayer, formula: string, extras?: SheetRollExtras) => boolean }) => HostedPart & {
+    takeRoll(info: DiceLogSinkInfo): void;
+    syncView(): void;
   };
   /** The dice rules players' physical rolls are judged by; with `dice`, the board offer tells players the GM takes them. */
   diceRules?: (mapPath: string | null) => OfferedDiceRules;
@@ -100,9 +111,12 @@ export interface OptionalParts {
 export interface HostEnvironment extends OptionalParts {
   settings: { get(): OnlineSettings };
   vaultName: string;
-  createHost(options: PeerServerOptions): Promise<HostTransport>;
+  /** `id` is the table's stable host id (`stableHostId`), so the join link never changes across hostings. */
+  createHost(options: PeerServerOptions, id?: string): Promise<HostTransport>;
   loadTable(): Promise<TableIdentity | null>;
   identityCrypto: IdentityCrypto;
+  /** The past hostings' roster (`hostRoster`): what a reload brings back, and what this one saves; without it hosting keeps nothing. */
+  roster?: HostRosterStore;
   /** The people list; without it the session has no identity desk and hosts without sharing. */
   people?: PeopleBook;
   showRequest(player: SessionPlayer, answer: (allow: boolean) => void, info?: JoinRequestInfo): { hide(): void };
@@ -128,11 +142,13 @@ export interface HostedSession {
   /** The note to show while hosting: the join link is too long to work, or none. */
   readonly linkError: string | null;
   readonly tokenControl: TokenControl | null;
+  readonly tokenControlHost: TokenPermissionGrantHost | null;
   /** Players' lasting templates; null without them. */
   readonly templates: { clear(): void; hasAny(): boolean } | null;
   /** Which scene each player sees, and the split party's assignments. */
   readonly scenes: SceneHub;
-  stop(): void;
+  /** `announce: false` (a teardown, not a deliberate stop) closes the players' links without a goodbye. */
+  stop(options?: { announce?: boolean }): void;
 }
 
 /**
@@ -141,25 +157,28 @@ export interface HostedSession {
  */
 export async function hostSession(env: HostEnvironment, sharing: HostedSharingHooks | null): Promise<HostedSession | null> {
   const online = env.settings.get();
-  const host = await env.createHost(peerServerOptions(online));
-  if (!env.isCurrent()) {
-    host.close();
-    return null;
-  }
+  // The table key first: its id fixes the host id, so the join link never changes across hostings.
   let identity: TableIdentity | null = null;
   try {
     identity = env.people ? await env.loadTable() : null;
   } catch (error) {
     console.error('[Atlas VTT Connect] Could not prepare the table key; hosting without sharing:', error);
   }
+  if (!env.isCurrent()) return null;
+  const host = await env.createHost(peerServerOptions(online), identity ? stableHostId(identity.id) : undefined);
   if (!env.isCurrent()) {
     host.close();
     return null;
   }
+  // A past hosting of this table brings its players back, as disconnected ones: each takes their place on rejoin.
+  const roster = identity ? env.roster?.load(identity.id) ?? null : null;
   const table = identity ? hostedTable(env.identityCrypto, identity, host.id, () => normalizePlayerName(env.settings.get().playerName) ?? 'GM') : null;
   let current: GmSession | null = null;
   // The scene hub, once made; the session tells it of player changes.
   let hubRef: SceneHub | null = null;
+  // The roster saves a moment after each change; `saveSoon` starts off silent, so the changes made before the
+  // wiring exists (a restored roster itself) save nothing new.
+  let saveSoon: () => void = (): void => undefined;
   const requests = new HostIdentity({
     desk: table && env.people ? new IdentityDesk({ people: env.people, table }) : null,
     session: () => current,
@@ -189,9 +208,11 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
       hubRef?.playersChanged(players);
       for (const part of parts) part.playersChanged?.(players);
       onlineSessionStore.setState({ players, error: null });
+      saveSoon();
     },
   });
   current = session;
+  if (roster) session.restore(roster.players);
   // Signaling hiccups while hosting are not fatal: keep hosting, show the note.
   const stopErrors = host.onError((error) => {
     if (env.isCurrent()) onlineSessionStore.setState({ error: error.message });
@@ -227,6 +248,38 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
   const assetServer = new AssetServer({ session, projection: hub, files: registry });
   // Started in this order, after the asset server: control lists follow snapshots and cameras, dice and lasers come last.
   const tokenControl = env.tokenControl?.(context) ?? null;
+  // The roster keeps itself current: every players change and every token assignment saves a moment later, and the
+  // stop flushes what is waiting. Without a table (or a roster store) nothing is saved.
+  let stopRoster: (() => void) | null = null;
+  const rosterStore = env.roster;
+  if (rosterStore) {
+    const saveRoster = (): void => {
+      if (!identity) return;
+      const players = session.savedPlayers();
+      rosterStore.save({
+        version: 1, tableId: identity.id, hostId: host.id, players,
+        tokens: players.flatMap(({ playerId }) => {
+          const tokenIds = tokenControl?.control.tokensOf(playerId) ?? [];
+          return tokenIds.length > 0 ? [{ playerId, tokenIds }] : [];
+        }),
+      });
+    };
+    let saveTimer: number | null = null;
+    saveSoon = (): void => {
+      if (saveTimer !== null) window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => { saveTimer = null; saveRoster(); }, ROSTER_SAVE_MS);
+    };
+    const stopTokenChanges = tokenControl ? tokenControl.control.onChange(() => saveSoon()) : null;
+    stopRoster = (): void => {
+      if (saveTimer !== null) window.clearTimeout(saveTimer);
+      saveTimer = null;
+      saveRoster();
+      stopTokenChanges?.();
+      // The session is going away: nothing after this flush saves again — the session's last `changed` (its entries
+      // are already cleared by then) must not overwrite the roster just saved with an empty one.
+      saveSoon = (): void => undefined;
+    };
+  }
   const dice = env.dice?.(context) ?? null;
   const laser = env.laser?.(context) ?? null;
   const marks = env.marks?.(context) ?? null;
@@ -246,6 +299,8 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
 
   const notes = env.notes?.(context) ?? null;
   const rollFor = dice?.rollFor ? (player: SessionPlayer, formula: string, extras?: SheetRollExtras): boolean => dice.rollFor?.(player, formula, extras) ?? false : null;
+  const tableLog = env.tableLog ? env.tableLog({ ...context, ...(rollFor ? { rollFor } : {}) }) : null;
+  dice?.setLogSink?.(tableLog ? (info) => tableLog.takeRoll(info) : null);
   const sheets = tokenControl && env.sheets ? env.sheets({ ...context, control: tokenControl.control, ...(rollFor ? { rollFor } : {}) }) : null;
   // Players' physical sheet rolls are named from the GM's own copy of their sheets.
   dice?.useSheets?.(sheets && typeof sheets.rollLabel === 'function' ? { rollLabel: sheets.rollLabel.bind(sheets) } : null);
@@ -254,7 +309,7 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
   let stopLog: (() => void) | null = null;
   let stopSplit: (() => void) | null = null;
   let stopBoard: (() => void) | null = null;
-  const stop = (): void => {
+  const stop = (options?: { announce?: boolean }): void => {
     stopBoard?.();
     stopBoard = null;
     boardHub?.stop();
@@ -262,9 +317,13 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
     stopSplit = null;
     stopSharing?.();
     stopSharing = null;
+    // The roster before anything of the session clears: the entries and their keys must still be there.
+    stopRoster?.();
+    stopRoster = null;
     stopErrors();
     assetServer.stop();
-    for (const part of given([arViews, notes, templates, pings, marks, sheets, tokenControl, laser, dice])) part.stop();
+    dice?.setLogSink?.(null);
+    for (const part of given([tableLog, arViews, notes, templates, pings, marks, sheets, tokenControl, laser, dice])) part.stop();
     colors.stop();
     boardSender.stop();
     cameraSender.stop();
@@ -273,7 +332,7 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
     hub.stop();
     tabs?.dispose();
     registry.dispose();
-    session.stop();
+    session.stop(options?.announce !== false);
     current = null;
     requests.stop();
   };
@@ -285,9 +344,14 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
     cameraSender.start();
     boardSender.start();
     assetServer.start();
-    for (const part of given([tokenControl, dice, laser, marks, sheets, pings, templates, notes, arViews])) {
+    for (const part of given([tokenControl, dice, tableLog, laser, marks, sheets, pings, templates, notes, arViews])) {
       part.start();
       parts.push(part);
+    }
+    // A past hosting's token assignments come back: each player's list goes out when they are admitted again
+    // (`ControlLists`), and `set` skips the ids that are gone or no scene ids.
+    if (roster && tokenControl) for (const { playerId, tokenIds } of roster.tokens) {
+      for (const tokenId of tokenIds) tokenControl.control.set(tokenId, playerId, true);
     }
     if (table && sharing) stopSharing = sharing.started({ session, table });
     if (boardHub && env.attachBoard) {
@@ -299,8 +363,16 @@ export async function hostSession(env: HostEnvironment, sharing: HostedSharingHo
     stop();
     throw error;
   }
+  const tokenControlHost: TokenPermissionGrantHost | null =
+    tokenControl && tokenControl.grantPermission && tokenControl.grantAllPermissions
+      ? {
+        grantPermission: tokenControl.grantPermission.bind(tokenControl),
+        grantAllPermissions: tokenControl.grantAllPermissions.bind(tokenControl),
+      }
+      : null;
   return {
-    session, requests, table, hostId: host.id, joinUrl, linkError: linkWorks ? null : RELAY_TOO_LONG, tokenControl: tokenControl?.control ?? null, templates,
+    session, requests, table, hostId: host.id, joinUrl, linkError: linkWorks ? null : RELAY_TOO_LONG,
+    tokenControl: tokenControl?.control ?? null, tokenControlHost, templates,
     scenes: hub, stop,
   };
 }

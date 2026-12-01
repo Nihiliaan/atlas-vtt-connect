@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onlineSessionStore, resetOnlineSessionStore } from '../../../src/app/online/onlineSessionStore';
 import { sharingLifetime } from '../../../src/app/online/sharing/sharingLifetime';
 import { decodeControl, encodeControl, type ControlMessage } from '../../../src/app/online/protocol';
+import { OnlineJoinService } from '../../../src/app/online/obsidian/OnlineJoinService';
+import { localHostRosterStore } from '../../../src/app/online/hostRoster';
+import { memoryKeyValueStore } from '../../../src/app/online/sharing/identity/deviceKeys';
 import { AtlasLink, STOCK_GRACE_MS } from '../../../src/connect/atlasLink';
 import { startConnect } from '../../../src/connect/startConnect';
 import { MemoryNetwork } from '../../fake/MemoryTransport';
@@ -30,6 +33,8 @@ function stockHosting() {
   const link = new AtlasLink(connect.plugin, (extension, api) => startConnect(connect.plugin, extension, api, {
     settings: memorySettings(),
     lifetime: sharingLifetime(connect.plugin),
+    joins: new OnlineJoinService(stock.app, memorySettings(), '0.1.0', {}),
+    hostRoster: localHostRosterStore(memoryKeyValueStore()),
     hosting: {
       createHost: async () => memoryHost,
       table: async () => null,

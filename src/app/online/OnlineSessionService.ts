@@ -8,6 +8,7 @@ import type { CollectionGridDefaults, ConditionDefinition, InitiativeRules, Reso
 import { vaultImageFiles } from './assets/vaultImageFiles';
 import type { GmSession, SessionPlayer } from './GmSession';
 import { hostSession, type HostedSession, type HostedSharingHooks, type OptionalParts } from './hostedSession';
+import type { HostRosterStore } from './hostRoster';
 import { onlineSessionStore, resetOnlineSessionStore } from './onlineSessionStore';
 import type { OnlineSettings } from './onlineSettings';
 import type { PresentedSceneSource } from './atlas/presentedSource';
@@ -43,7 +44,8 @@ export interface Deps extends OptionalParts {
   views: Pick<ViewsApi, 'list'>;
   /** Whether this Obsidian is in a session it joined (`joinedSessionStore`); without it, never. */
   isJoined?: () => boolean;
-  createHost?: (options: PeerServerOptions) => Promise<HostTransport>;
+  /** `id` is the table's stable host id (`stableHostId`); the transport takes it or makes its own. */
+  createHost?: (options: PeerServerOptions, id?: string) => Promise<HostTransport>;
   showRequest?: (player: SessionPlayer, answer: (allow: boolean) => void, info?: JoinRequestInfo) => { hide(): void };
   /** The people list, in Connect's storage folder; without it the session hosts without sharing. */
   people?: PeopleBook;
@@ -75,6 +77,11 @@ export interface Deps extends OptionalParts {
   /** The GM's table key; made in the settings on first use unless a test passes its own (or none). */
   table?: () => Promise<TableIdentity | null>;
   identityCrypto?: IdentityCrypto;
+  /**
+   * The hosted sessions' roster (`hostRoster`): a hosting that ran when the plugin went down comes back on the
+   * next load, and a hosting keeps its players and their tokens for the next one. Without it hosting forgets.
+   */
+  hostRoster?: HostRosterStore;
 }
 
 function errorText(error: unknown): string {
@@ -133,6 +140,7 @@ export class OnlineSessionService {
       const hosted = await hostSession({
         ...(deps.tokenControl ? { tokenControl: deps.tokenControl } : {}),
         ...(deps.dice ? { dice: deps.dice } : {}),
+        ...(deps.tableLog ? { tableLog: deps.tableLog } : {}),
         ...(deps.diceRules ? { diceRules: deps.diceRules } : {}),
         ...(deps.sheets ? { sheets: deps.sheets } : {}),
         ...(deps.pings ? { pings: deps.pings } : {}),
@@ -140,6 +148,7 @@ export class OnlineSessionService {
         // The vault's notes: a readable pin's note goes to the player who opens it.
         notes: deps.notes ?? (({ session, projection }) => new NoteHost({ session, projection, read: (notePath, mapPath) => readPinNote(this.app, notePath, mapPath) })),
         ...(deps.laser ? { laser: deps.laser } : {}),
+        ...(deps.marks ? { marks: deps.marks } : {}),
         ...(deps.attachBoard ? { attachBoard: deps.attachBoard } : {}),
         ...(deps.people ? { people: deps.people } : {}),
         settings: this.settings,
@@ -147,6 +156,7 @@ export class OnlineSessionService {
         createHost: deps.createHost ?? createPeerHost,
         loadTable: deps.table ?? ((): Promise<TableIdentity | null> => ensureTableIdentity(this.settings, this.identityCrypto)),
         identityCrypto: this.identityCrypto,
+        ...(deps.hostRoster ? { roster: deps.hostRoster } : {}),
         showRequest: deps.showRequest ?? showJoinRequestNotice,
         images: this.images,
         views: deps.views,
@@ -175,20 +185,30 @@ export class OnlineSessionService {
       if (!hosted) return;
       // Held before the UI hears of it, as the fork did: a stop from a store listener then stops this session.
       this.hosted = hosted;
+      // Marked while hosting: a reload of Obsidian or Atlas starts it again (a deliberate stop clears the mark).
+      deps.hostRoster?.markResume(hosted.table?.id ?? null);
       onlineSessionStore.setState({
-        status: 'hosting', peerId: hosted.hostId, joinUrl: hosted.joinUrl, error: hosted.linkError, tokenControl: hosted.tokenControl,
+        status: 'hosting', peerId: hosted.hostId, joinUrl: hosted.joinUrl, error: hosted.linkError,
+        tokenControl: hosted.tokenControl, tokenControlHost: hosted.tokenControlHost,
       });
     } catch (error) {
       if (generation === this.generation) onlineSessionStore.setState({ status: 'error', error: errorText(error) });
     }
   }
 
-  stop(): void {
+  /**
+   * Stops the session. With `forget`, a deliberate stop, the resume mark goes too: the next load does not start
+   * hosting again (the players stay saved for it), and the players are told (`bye ended`), so they do not retry.
+   * Without it, the mark stays — an Atlas reload keeps coming back — and the links close silently: a player who
+   * was in rides the drop out, retrying until the session is back.
+   */
+  stop(options?: { forget?: boolean }): void {
     this.generation++;
+    if (options?.forget) this.deps.hostRoster?.markResume(null);
     // Let go first: a store listener that stops again while this one tears down finds nothing to stop.
     const hosted = this.hosted;
     this.hosted = null;
-    hosted?.stop();
+    hosted?.stop({ announce: options?.forget === true });
     // A handout belongs to the session: the next one starts without it.
     handouts.show(null);
     resetOnlineSessionStore();

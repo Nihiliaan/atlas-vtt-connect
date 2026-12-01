@@ -223,6 +223,16 @@ function isPlayerFogOp(value: unknown): boolean {
   }
 }
 
+function isGrantTier(value: unknown): boolean {
+  return value === 'hidden' || value === 'visible' || value === 'write' || value === 'owner';
+}
+
+function isGrantsTable(value: unknown): boolean {
+  if (!isFields(value)) return false;
+  const entries = Object.entries(value);
+  return entries.length <= 64 && entries.every(([k, v]) => isText(k, SCENE_LIMITS.idLength) && isGrantTier(v));
+}
+
 function isPlayerText(value: unknown): boolean {
   return isFields(value) && isCoordinate(value.x) && isCoordinate(value.y) && isText(value.text, SCENE_LIMITS.textLength)
     && inRange(SCENE_RANGES.fontSize)(value.fontSize) && isString(value.fontFamily) && isString(value.color)
@@ -230,12 +240,14 @@ function isPlayerText(value: unknown): boolean {
     && isOpacity(value.opacity) && nullable(inRange(SCENE_RANGES.textBox))(value.width)
     && nullable(inRange(SCENE_RANGES.textBox))(value.height)
     && oneOf(PLAYER_TEXT_ALIGNS)(value.align) && isBoolean(value.bold) && isBoolean(value.italic)
-    && isNumber(value.rotation) && inRange(SCENE_RANGES.textScale)(value.scale);
+    && isNumber(value.rotation) && inRange(SCENE_RANGES.textScale)(value.scale)
+    && optional((v) => isText(v, SCENE_LIMITS.idLength))(value.by) && optional(isGrantsTable)(value.grants);
 }
 
 function isPlayerDrawing(value: unknown): boolean {
   return isFields(value) && oneOf(PLAYER_DRAWING_TYPES)(value.type) && isNumber(value.order) && isPoints(value.points, 1)
-    && isString(value.color) && isStroke(value.width) && isOpacity(value.opacity) && nullable(isString)(value.icon);
+    && isString(value.color) && isStroke(value.width) && isOpacity(value.opacity) && nullable(isString)(value.icon)
+    && optional((v) => isText(v, SCENE_LIMITS.idLength))(value.by) && optional(isGrantsTable)(value.grants);
 }
 
 function isPlayerWidget(value: unknown): boolean {

@@ -53,6 +53,7 @@ export async function remoteSceneSetup(options: RemoteSceneSetupOptions = {}) {
     sendToolEvent: vi.fn((): boolean => true),
     sendToolResend: vi.fn((): boolean => true),
     leave: vi.fn(),
+    scheduleLeave: vi.fn(),
   };
   const service: RemoteSceneService = fake;
   const queue = new Map<number, () => void>();

@@ -3,7 +3,11 @@ import { obsidianStatblocks } from './statblockSource';
 import type { Plugin } from 'obsidian';
 import type { AtlasApi, AtlasExtension, Disposer } from '@atlas-vtt/api-types';
 import { sessionDeps } from '../app/online/atlas/sessionDeps';
+import type { HostRosterStore } from '../app/online/hostRoster';
+import { localHostRosterStore } from '../app/online/hostRoster';
+import { obsidianLocalStore } from '../app/online/sharing/identity/deviceKeys';
 import { isInSession, joinedSessionStore } from '../app/online/obsidian/joinedSessionStore';
+import type { OnlineJoinService } from '../app/online/obsidian/OnlineJoinService';
 import { openJoinSessionModal } from '../app/online/obsidian/ui/JoinSessionModal';
 import { OnlineSessionService, type Deps } from '../app/online/OnlineSessionService';
 import { registerGmUi } from '../app/online/gm-ui/registerGmUi';
@@ -13,6 +17,7 @@ import { SHARE_PROPERTY } from '../app/online/sharing/model/shareRule';
 import { PeopleBook } from '../app/online/sharing/people/PeopleBook';
 import type { SharingLifetime } from '../app/online/sharing/sharingLifetime';
 import { need } from './capabilities';
+import { tableLogApiOf } from './tableLogTypes';
 import { canShare, startConnectSharing } from './connectSharing';
 import { connectStorage } from './connectStorage';
 import type { MigrationSettings } from './migrateFromFork';
@@ -25,8 +30,13 @@ export interface ConnectOptions {
   settings: JoinSettings;
   /** Replaces parts of the hosting deps; tests pass an in-memory host and table. */
   hosting?: Partial<Deps>;
-  /** The plugin's player key per GM host, so an Atlas reload keeps them; the join service makes its own without. */
-  playerKeys?: (hostId: string) => string;
+  /**
+   * The plugin's join service (`onload`): it outlives a binding, so a joined session survives an Atlas reload —
+   * the next binding picks it up. Disposed when the plugin itself unloads.
+   */
+  joins: OnlineJoinService;
+  /** The hosted sessions' roster (`hostRoster`); the device's local storage one unless a test passes its own. */
+  hostRoster?: HostRosterStore;
   /** What sharing hears for the plugin's lifetime (`sharingLifetime`, made in `onload`). */
   lifetime: SharingLifetime;
   /** Told whether the bound Atlas can share notes and maps (the settings tab says so when it cannot); null once it is gone. */
@@ -66,7 +76,7 @@ async function startHosting(plugin: Plugin, api: AtlasApi, atlas: AtlasExtension
   const board = tabletopBoard(plugin.app);
   // Players see black while the curtain is down: Atlas 0.12's own (its player window bar) or Connect's command.
   const curtain = new Curtain(plugin.app);
-  const asAtlas = sessionDeps(atlas, { dice: need(api, atlas, 'dice'), lasers: need(api, atlas, 'lasers'), lighting: need(api, atlas, 'lighting'), measures: need(api, atlas, 'measures'), tokens: need(api, atlas, 'tokens'), sceneTabs: api.has('scene-tabs'), statblocks: obsidianStatblocks(plugin.app) });
+  const asAtlas = sessionDeps(atlas, { dice: need(api, atlas, 'dice'), lasers: need(api, atlas, 'lasers'), lighting: need(api, atlas, 'lighting'), measures: need(api, atlas, 'measures'), tokens: need(api, atlas, 'tokens'), sceneTabs: api.has('scene-tabs'), statblocks: obsidianStatblocks(plugin.app), tableLog: tableLogApiOf(api, atlas) });
   const deps: Deps = {
     ...asAtlas,
     playerViewSettings: {
@@ -76,7 +86,9 @@ async function startHosting(plugin: Plugin, api: AtlasApi, atlas: AtlasExtension
         return () => { for (const stop of stops) stop(); };
       },
     },
-    people, isJoined: () => isInSession(joinedSessionStore.getState()), ...(resourceVisibility ? { resourceVisibility } : {}), minis, board, attachBoard: (session) => board.attachSession(session), ...options.hosting,
+    people, isJoined: () => isInSession(joinedSessionStore.getState()), ...(resourceVisibility ? { resourceVisibility } : {}), minis, board, attachBoard: (session) => board.attachSession(session),
+    hostRoster: options.hostRoster ?? localHostRosterStore(obsidianLocalStore(plugin.app)),
+    ...options.hosting,
   };
   const service = new OnlineSessionService(plugin.app, options.settings, deps);
   // Atlas's UI slots (toolbar, palette, menus, panel) when this Atlas has them; the commands and the modal run a session either way.
@@ -87,6 +99,9 @@ async function startHosting(plugin: Plugin, api: AtlasApi, atlas: AtlasExtension
     ...(resourceVisibility && resources ? { resourceVisibility: { store: resourceVisibility, resources } } : {}),
   }) : undefined;
   const stopOnline = registerOnline(plugin, service, { presentation: atlas.presentation, splitParty: api.has('scene-tabs'), curtain, ...(gmUi ? { gmUi } : {}) });
+  // A hosting that ran when Atlas went away starts again (the resume mark says which table); not while this vault
+  // is in a session it joined — the mark belongs to a hosting vault.
+  if (deps.hostRoster?.resume() != null && deps.isJoined?.() !== true) void service.start();
   return {
     service,
     stop: () => {
@@ -116,9 +131,12 @@ export function startConnect(plugin: Plugin, atlas: AtlasExtension, api: AtlasAp
   // The fork's device keys are brought over before joining can make new ones; hosting and sharing wait for the rest.
   const migration = migrationGate(plugin, () => startMigration(plugin.app, api, atlas, options.migration, options.migrationStart));
   keep(migration.stop);
-  // Joining needs no Atlas map and no capability, so it starts for every Atlas Connect binds to.
-  const joining = startJoining(plugin, atlas, api, options.settings, options.playerKeys);
+  // Joining needs no Atlas map and no capability, so it starts for every Atlas Connect binds to. The service is
+  // the plugin's: a joined session outlives this binding, and this one picks it up again.
+  const joining = startJoining(plugin, atlas, api, options.joins);
   keep(joining.stop);
+  options.joins.prepareRebind();
+  options.joins.autoResume();
   let sessions: Promise<OnlineSessionService | null> = Promise.resolve(null);
   if (canHost(api, atlas)) {
     // A binding that ended before the migration let it start never starts (`ready` is false).
@@ -134,7 +152,7 @@ export function startConnect(plugin: Plugin, atlas: AtlasExtension, api: AtlasAp
   const sharing = canShare(api, atlas);
   options.sharing?.(sharing);
   if (sharing) {
-    const start = { joins: joining.service, sessions, settings: options.settings, lifetime: options.lifetime, gone };
+    const start = { joins: options.joins, sessions, settings: options.settings, lifetime: options.lifetime, gone };
     migration.ready.then((ok) => (ok ? startConnectSharing(plugin, api, atlas, start) : () => undefined)).then(keep, (error: unknown) => {
       console.error('[Atlas VTT Connect] Could not start sharing notes and maps:', error);
     });

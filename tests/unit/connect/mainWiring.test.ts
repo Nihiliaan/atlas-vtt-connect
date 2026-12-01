@@ -15,6 +15,7 @@ vi.mock('../../../src/connect/atlasLink', () => ({
 }));
 
 const { startConnect } = await import('../../../src/connect/startConnect');
+const { OnlineJoinService } = await import('../../../src/app/online/obsidian/OnlineJoinService');
 const { default: AtlasVttConnectPlugin } = await import('../../../main');
 
 /** Connect's plugin over an in-memory vault, with the Plugin methods `onload` calls. */
@@ -22,6 +23,7 @@ function loadedPlugin(): InstanceType<typeof AtlasVttConnectPlugin> {
   const { app } = createInMemoryApp();
   const plugin = new AtlasVttConnectPlugin(app, { id: 'atlas-vtt-connect', version: '0.1.0' } as never);
   Object.assign(plugin, {
+    manifest: { id: 'atlas-vtt-connect', version: '0.1.0' },
     loadData: async () => null,
     saveData: async () => undefined,
     registerView: vi.fn(),
@@ -32,7 +34,7 @@ function loadedPlugin(): InstanceType<typeof AtlasVttConnectPlugin> {
 }
 
 describe('main.ts wiring', () => {
-  it("passes the plugin's player keys and settings store to every binding, so an Atlas reload keeps the keys", async () => {
+  it("passes the plugin's join service and settings store to every binding, so a joined session outlives an Atlas reload", async () => {
     const plugin = loadedPlugin();
     await plugin.onload();
     const startWith = links.startWith.at(-1) as StartWith;
@@ -41,10 +43,8 @@ describe('main.ts wiring', () => {
     const calls = vi.mocked(startConnect).mock.calls;
     expect(calls).toHaveLength(2);
     const [first, second] = calls.map((call) => call[3] as ConnectOptions);
-    expect(first!.playerKeys).toBeTypeOf('function');
-    expect(second!.playerKeys).toBe(first!.playerKeys);
-    expect(second!.playerKeys!('gm-host')).toBe(first!.playerKeys!('gm-host'));
-    expect(first!.playerKeys!('other-host')).not.toBe(first!.playerKeys!('gm-host'));
+    expect(first!.joins).toBeInstanceOf(OnlineJoinService);
+    expect(second!.joins).toBe(first!.joins);
     // The fork's data is brought into the plugin's own settings store.
     expect(first!.settings).toBe(plugin.settings);
     expect(first!.migration).toBe(plugin.settings);

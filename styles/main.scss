@@ -12,3 +12,14 @@
 @use '../src/app/online/sharing/display/share-tags';
 @use '../src/app/online/sharing/receive/ui/shared-with-me';
 @use '../src/app/online/sharing/merge/ui/merge';
+
+.atlas-connect-retry-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.atlas-connect-retry-actions {
+  display: flex;
+  gap: 8px;
+}

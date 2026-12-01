@@ -149,6 +149,7 @@ describe('coverage of text, drawing and fog fields', () => {
       fontFamily: set({ fontFamily: 'sans-serif' }), color: set({ color: '#ff0000' }), backgroundColor: set({ backgroundColor: '#000000' }),
       padding: set({ padding: 6 }), borderRadius: set({ borderRadius: 4 }), opacity: set({ opacity: 0.5 }), width: set({ width: 200 }),
       height: set({ height: 60 }), align: set({ align: 'right' }), bold: set({ bold: true }), italic: set({ italic: true }), scale: set({ scale: 2 }),
+      by: set({ by: 'p1' }), grants: set({ grants: { p2: 'write' } }),
     };
     expectCoverage(TEXT_FIELD_COVERAGE, variants, TEXT, (text) => projectTexts({ [text.id]: text }, coverageOfFog({}).within({ width: 1000, height: 1000 })));
   });
@@ -159,6 +160,7 @@ describe('coverage of text, drawing and fog fields', () => {
       id: set({ id: 'd2' }), kind: (drawing) => ({ ...drawing, kind: 'other' }) as unknown as DrawingStroke,
       color: set({ color: '#00ff00' }), opacity: set({ opacity: 0.5 }), width: set({ width: 80 }), timestamp: set({ timestamp: 3 }),
       type: set({ type: 'pen' }), points: set({ points: [{ x: 20, y: 20 }] }), icon: set({ icon: 'skull' }),
+      by: set({ by: 'p1' }), grants: set({ grants: { p2: 'write' } }),
     };
     expectCoverage(DRAWING_FIELD_COVERAGE, variants, DRAWING, (drawing) =>
       projectDrawings({ [drawing.id]: drawing }, coverageOfFog({}).within({ width: 1000, height: 1000 }), createProjectionMemo()));

@@ -9,7 +9,7 @@ import type { MeasuresApi, ViewId } from '@atlas-vtt/api-types';
 import type { ToolEvent } from '../../tools/marksMessages';
 
 export interface RemoteMarksLinkOptions {
-  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'restate'>;
+  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'restate' | 'setAudience'>;
   viewId: ViewId;
   sendEvent(seq: number, ev: ToolEvent): boolean;
   sendResend(from: string, after: number): boolean;
@@ -26,8 +26,11 @@ export class RemoteMarksLink {
   private sceneId: string | null = null;
 
   constructor(private readonly options: RemoteMarksLinkOptions) {
+    console.info('[e2e-link] marks link constructed for', options.viewId);
     this.stops.push(options.measures.onLocal(options.viewId, (ev) => {
-      options.sendEvent(++this.seq, ev);
+      if (ev.action === 'clear') return;
+      const sent = options.sendEvent(++this.seq, ev);
+      console.info('[e2e-link] sendEvent', this.seq, ev.tool, ev.action, sent ? 'ok' : 'REFUSED');
     }));
   }
 
@@ -39,7 +42,7 @@ export class RemoteMarksLink {
   }
 
   /** Someone else's event, at the next number of their run or not at all (yet). */
-  event(message: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void {
+  event(message: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string; tier?: 'owner' | 'write' | 'visible' }): void {
     if (message.sceneId !== this.sceneId) return;
     const from = message.from;
     const next = this.expected.get(from) ?? 1;
@@ -53,13 +56,13 @@ export class RemoteMarksLink {
       return;
     }
     this.expected.set(from, message.seq + 1);
-    this.apply(from, message.color, message.ev);
+    this.apply(from, message.color, message.ev, message.tier);
     // The gap may have been served: what was held, in order, goes now too.
     const held = this.held.get(from);
     while (held !== undefined && held.length > 0 && held[0]!.seq === this.expected.get(from)) {
       const told = held.shift()!;
       this.expected.set(from, told.seq + 1);
-      this.apply(from, message.color, told.ev);
+      this.apply(from, message.color, told.ev, message.tier);
     }
   }
 
@@ -75,9 +78,9 @@ export class RemoteMarksLink {
     for (const stop of this.stops.splice(0)) stop();
   }
 
-  private apply(from: string, color: string | undefined, ev: ToolEvent): void {
+  private apply(from: string, color: string | undefined, ev: ToolEvent, tier?: 'owner' | 'write' | 'visible'): void {
     try {
-      this.options.measures.apply(this.options.viewId, from, color, ev);
+      this.options.measures.apply(this.options.viewId, from, color, ev, tier);
     } catch (error) {
       // A malformed message from the network is dropped: it must not stop the session's other messages.
       console.error('[Atlas VTT Connect] A tool event could not be shown:', error);

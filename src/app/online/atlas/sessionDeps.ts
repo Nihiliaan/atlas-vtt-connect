@@ -6,7 +6,8 @@ import type { DiceLookSource } from '../scene/sceneSources';
 import { presentedSource } from './presentedSource';
 import { handouts } from '../handouts';
 import { createTabScenes } from './tabScenes';
-import { diceHostPart, gmRollsShared, laserRelayPart, marksRelayPart, movesOnTurn, offeredRulesOf, pingRelayPart, sheetHostPart, templateHostPart, tokenControlPart, type StatblockSource } from './toolParts';
+import { diceHostPart, gmRollsShared, laserRelayPart, marksRelayPart, movesOnTurn, offeredRulesOf, pingRelayPart, sheetHostPart, tableLogHostPart, templateHostPart, tokenControlPart, type StatblockSource } from './toolParts';
+import type { ExtTableLogApi } from '../../../connect/tableLogTypes';
 
 type SessionAtlas = Pick<AtlasExtension, 'presentation' | 'views' | 'rules' | 'settings' | 'on'>;
 
@@ -16,18 +17,21 @@ export interface OptionalNamespaces {
   lasers: LasersApi | null;
   lighting: LightingApi | null;
   /** Atlas's `measures` (this Atlas's superset): players' measurements and drag rulers relayed, the GM's own broadcast. */
-  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt'> | null;
+  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'create' | 'removeById' | 'createDrawing'> | null;
   tokens: TokensApi | null;
   /** Whether this Atlas has `scene-tabs` (API 1.17.0): the GM's tabs and which one is live, for a split party. */
   sceneTabs?: boolean;
   /** Reads the stat blocks tokens link, for players' own sheets; without it sheets carry numbers only. */
   statblocks?: StatblockSource;
+  /** Atlas's `tableLog` superset capability for unified chat + dice log. */
+  tableLog?: ExtTableLogApi | null;
 }
 
 export type AtlasSessionDeps = Pick<Deps,
   'presented' | 'views' | 'diceLook' | 'collectionGrid' | 'coneAngle' | 'resources' | 'conditions' | 'initiativeRules' | 'watchResources' | 'playerViewSettings' | 'dice' | 'diceRules' | 'laser' | 'lighting' | 'tokenControl' | 'sheets' | 'pings' | 'templates' | 'handout'
   | 'marks'
   | 'tabScenes'
+  | 'tableLog'
 >;
 
 /**
@@ -60,7 +64,7 @@ export function diceLookSource(atlas: Pick<AtlasExtension, 'rules' | 'on'>, dice
  * Without `lighting` a scene saved lit shows players only the dark map, and the GM is told (`noLightingCapability`).
  * Without `scene-tabs` there is no split party: every player follows the presented scene.
  */
-export function sessionDeps(atlas: SessionAtlas, { dice, lasers, lighting, measures, tokens, sceneTabs, statblocks }: OptionalNamespaces): AtlasSessionDeps {
+export function sessionDeps(atlas: SessionAtlas, { dice, lasers, lighting, measures, tokens, sceneTabs, statblocks, tableLog }: OptionalNamespaces): AtlasSessionDeps {
   const diceLooks = diceLookSource(atlas, dice);
   const diceRules = offeredRulesOf(atlas);
   return {
@@ -81,6 +85,7 @@ export function sessionDeps(atlas: SessionAtlas, { dice, lasers, lighting, measu
     ...(tokens ? { sheets: sheetHostPart(atlas, statblocks ?? null) } : {}),
     // Players' physical rolls are judged by the rules the board offer tells them.
     ...(dice ? { dice: diceHostPart(dice, diceRules, () => gmRollsShared(atlas.settings)), diceRules } : {}),
+    ...(tableLog ? { tableLog: tableLogHostPart(atlas, tableLog, dice) } : {}),
     ...(lasers ? { laser: laserRelayPart(lasers, atlas.settings) } : {}),
     ...(measures ? { marks: marksRelayPart(measures, atlas.settings) } : {}),
     pings: pingRelayPart(lasers),

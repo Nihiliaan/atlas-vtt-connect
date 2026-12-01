@@ -6,6 +6,8 @@
  * players reaches the view. Closing the view leaves the session; the session ending elsewhere closes the view.
  */
 import type { Disposer, LasersApi, MeasuresApi, RemotePlayerState, RemoteSceneInput, RemoteView, UiApi } from '@atlas-vtt/api-types';
+import type { ExtTableLogApi } from '../../../../connect/tableLogTypes';
+import { toLogPlayerId } from '../../tools/logPlayerId';
 import type { PlayerSessionState } from '../../PlayerSession';
 import type { SceneCamera } from '../../scene/sceneCamera';
 import type { PlayerNativeLighting, PlayerScene } from '../../scene/sceneTypes';
@@ -27,7 +29,8 @@ import { RemoteTokenMoves } from './remoteTokenMoves';
 import { sameValue } from '../../scene/sceneDiff';
 import { RemoteSceneMemo, remotePlayerState } from './toRemoteScene';
 
-export type RemoteSceneService = Pick<OnlineJoinService, 'attach' | 'images' | 'reconnect' | 'sendDiceRoll' | 'sendTokenMove' | 'sendTokenDrag' | 'sendLaser' | 'sendToolEvent' | 'sendToolResend' | 'leave'>;
+export type RemoteSceneService = Pick<OnlineJoinService, 'attach' | 'images' | 'reconnect' | 'sendDiceRoll' | 'sendTokenMove' | 'sendTokenDrag' | 'sendLaser' | 'sendToolEvent' | 'sendToolResend' | 'leave' | 'scheduleLeave'>
+  & Partial<Pick<OnlineJoinService, 'onTableLog' | 'sendTableLogAction' | 'playerId' | 'playerName'>>;
 
 export const RECONNECT_LABEL = 'Reconnect';
 /** The status bar's second button (API 1.15 `actions`): opens Shared with me, as the fork's bar did. */
@@ -54,7 +57,9 @@ export interface RemoteSceneClientOptions {
   /** Atlas's lasers, when this Atlas has them: the player's laser is sent and others' drawn. */
   lasers?: Pick<LasersApi, 'onLocal' | 'show'> | null;
   /** Atlas's `measures` (its superset), when it has them: the player's tool calls are sent, others' put into the view's own tools. */
-  measures?: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'restate'> | null;
+  measures?: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'restate' | 'setAudience'> | null;
+  /** Atlas's `tableLog` superset, when it has it: mounts the native `TableLogPanel` onto the player's remote view. */
+  tableLog?: ExtTableLogApi | null;
   /** Atlas's toolbar, when this Atlas has it: Follow GM and Fit map. */
   ui?: Pick<UiApi, 'addToolbarItem' | 'invalidate'> | null;
   /** Opens the Shared with me dialog; without it the status bar offers no such button. */
@@ -89,6 +94,7 @@ export class RemoteSceneClient implements OnlineSceneSink {
   private readonly follower: RemoteFollower;
   private readonly laserLink: RemoteLaserLink | null;
   private readonly marksLink: RemoteMarksLink | null;
+  private readonly logMount: { update(): void; close(): void; dispose(): void } | null = null;
   private readonly frames: Frames;
   private readonly stops: Disposer[] = [];
   private state: PlayerSessionState | null = null;
@@ -98,6 +104,8 @@ export class RemoteSceneClient implements OnlineSceneSink {
   /** The drags being followed (`token-drag`): the first move of one is sent as its start. */
   private readonly liveDrags = new Set<string>();
   private controlled: readonly string[] = [];
+  private sightIds: readonly string[] = [];
+  private permissions: Readonly<Record<string, number>> = {};
   /** The player state Atlas has: the same again is not sent, so Atlas's initiative list keeps its element and scroll. */
   private sentPlayer: RemotePlayerState | null = null;
   private detachSession: (() => void) | null = null;
@@ -138,16 +146,45 @@ export class RemoteSceneClient implements OnlineSceneSink {
       view.onRoll((dice, modifier) => this.roll(dice, modifier)),
       // API 1.15; an older Atlas has no `onStatusAction` and the bar shows only Reconnect.
       ...(view.onStatusAction ? [view.onStatusAction((id) => { if (!this.disposed && id === SHARED_ACTION_ID) options.openShared?.(); })] : []),
-      // Closing the view (the tab, Atlas or Connect unloading) leaves the session.
+      // Closing the view (the tab, Atlas or Connect unloading) leaves the session — a beat late, so the suspend a
+      // binding teardown announces right after Atlas's views die still catches it (`OnlineJoinService`).
       view.onClose(() => {
         this.dispose();
-        service.leave();
+        service.scheduleLeave();
       }),
     );
     for (const item of remoteToolbarItems(view.viewId, {
       isFollowing: () => this.follower.isFollowing, followGm: () => this.follower.followGm(), fitMap: () => this.follower.fitMap(),
     })) {
       if (options.ui) this.stops.push(options.ui.addToolbarItem(item));
+    }
+    if (options.tableLog && service.onTableLog && service.sendTableLogAction) {
+      const logApi = options.tableLog;
+      const sendAction = service.sendTableLogAction.bind(service);
+      const viewerId = (): string | null => {
+        const raw = this.state?.playerId ?? service.playerId?.() ?? null;
+        return raw ? toLogPlayerId(raw) : null;
+      };
+      const logState = logApi.createClientState(viewerId);
+      this.stops.push(service.onTableLog((payload) => logState.receive(payload)));
+      const mount = logApi.mountView(view.viewId, {
+        state: logState,
+        actions: {
+          say: (draft) => { sendAction({ t: 'chat', ...draft }); },
+          roll: (draft) => { sendAction({ t: 'log-roll', ...draft }); },
+          edit: (id, text) => { sendAction({ t: 'chat-edit', id, text }); },
+          remove: (id) => { sendAction({ t: 'chat-delete', id }); },
+          react: (id, emoji, on) => { sendAction({ t: 'react', id, emoji, on }); },
+        },
+        self: viewerId,
+        moderator: false,
+        canSend: () => this.state?.status === 'admitted',
+        speakers: () => [{ key: 'self', name: service.playerName?.() ?? 'Player', kind: 'self', portrait: null }],
+      });
+      if (mount) {
+        this.logMount = mount;
+        this.stops.push(() => mount.dispose());
+      }
     }
     this.showStatus();
   }
@@ -163,6 +200,16 @@ export class RemoteSceneClient implements OnlineSceneSink {
     // Only an admitted player drags tokens: Atlas ends a drag whose token may no longer move.
     this.feedPlayer();
     this.showStatus();
+    // v4: who is at the table — GM plus other connected players the maker of a kept measurement grants to (never self).
+    if (this.marksLink) {
+      try {
+        const others = state.players.filter((player) => player.connected && player.playerId !== state.playerId);
+        const audience = [{ id: 'gm', name: 'GM' }, ...others.map((player) => ({ id: player.playerId, name: player.name }))];
+        this.options.measures?.setAudience?.(this.view.viewId, audience, state.playerId ?? undefined);
+      } catch (error) {
+        console.error('[Atlas VTT Connect] The permission audience could not be set:', error);
+      }
+    }
   }
 
   scene(scene: PlayerScene | null): void {
@@ -190,8 +237,10 @@ export class RemoteSceneClient implements OnlineSceneSink {
     if (!this.disposed) guarded('the GM camera', () => this.follower.setGmCamera(camera));
   }
 
-  control(tokenIds: readonly string[]): void {
+  control(tokenIds: readonly string[], sightIds: readonly string[] = tokenIds, permissions: Readonly<Record<string, number>> = {}): void {
     this.controlled = [...tokenIds];
+    this.sightIds = [...sightIds];
+    this.permissions = { ...permissions };
     this.feedPlayer();
   }
 
@@ -252,7 +301,7 @@ export class RemoteSceneClient implements OnlineSceneSink {
   }
 
   /** Someone else's tool call: put into the view's own tools when it is on the scene this view shows. */
-  toolEvent(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void {
+  toolEvent(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string; tier?: 'owner' | 'write' | 'visible' }): void {
     if (this.disposed) return;
     this.marksLink?.scene(this.shown?.sceneId ?? null);
     this.marksLink?.event(event);
@@ -316,13 +365,16 @@ export class RemoteSceneClient implements OnlineSceneSink {
 
   private feedPlayer(): void {
     if (this.disposed) return;
-    const player = remotePlayerState(this.shown, this.movable());
+    const sight = this.state?.status === 'admitted' ? this.sightIds : [];
+    const perms = this.state?.status === 'admitted' ? this.permissions : {};
+    const player = remotePlayerState(this.shown, this.movable(), sight, perms);
     if (this.sentPlayer && sameValue(player, this.sentPlayer)) return;
     if (guarded('the player state', () => this.view.setPlayer(player))) this.sentPlayer = player;
   }
 
   private showStatus(): void {
     if (this.disposed) return;
+    this.logMount?.update();
     const status = onlineSceneStatus(this.state, this.shown !== null);
     const { service } = this.options;
     // Sent only where the view tells of a choice (`onStatusAction`): an older Atlas knows no `actions`.

@@ -25,7 +25,7 @@ import { createPeerClient } from '../src/app/online/transport/PeerTransport';
 import { AssetsPanel, rememberedKeep } from './assetsPanel.mts';
 import { createCanvasSurface } from '../src/app/online/view/canvasSurface';
 import { DiceDisplayView } from './diceDisplayView.mts';
-import { DiceLogView } from './diceLogView.mts';
+import { WebTableLogView } from './tableLogMount.tsx';
 import { SheetView } from './sheetView.mts';
 import { DiceTrayView } from './diceTrayView.mts';
 import { fillList } from './fillList.mts';
@@ -184,9 +184,14 @@ const sheets = new SheetView({
   closeButton: element('sheet-close'), toggleButton: element('sheet-button'),
   onRoll: (tokenId, roll) => session?.sendSheetRoll(tokenId, roll) ?? false,
 });
-const diceLog = new DiceLogView({
-  panel: element('dice-log'), list: element('dice-log-list'), empty: element('dice-log-empty'),
-  closeButton: element('dice-log-close'), toggleButton: element('dice-log-button'), toast: element('dice-toast'),
+const diceLog = new WebTableLogView({
+  host: element('dice-log'),
+  toggleButton: element('dice-log-button'),
+  toast: element('dice-toast'),
+  playerId: () => sessionState?.playerId ?? null,
+  playerName: () => sessionState?.players.find((p) => p.playerId === sessionState?.playerId)?.name ?? 'Player',
+  canSend: () => sessionState?.status === 'admitted',
+  sendAction: (action) => session?.sendTableLogAction(action),
   onOwnRoll: (entry) => ownRolls.handle(entry),
 });
 const toolbar = new PageToolbar({
@@ -325,6 +330,7 @@ function render(state: PlayerSessionState): void {
     ended = true;
   }
   fillList(playerList, playerLines(state.players));
+  diceLog.update();
   renderScene();
   // The scene is cleared from the view first; then it stops drawing and frees the fog image.
   if (ended) map?.dispose();
@@ -408,7 +414,10 @@ if (!target) {
       },
       onDiceLog: (entries, replay) => {
         log.event('dice log', { entries: entries.length, replay });
-        diceLog.receive(entries, replay);
+        diceLog.receiveDiceLog(entries, replay);
+      },
+      onTableLog: (payload) => {
+        diceLog.receiveTableLog(payload);
       },
       // Not logged: lasers arrive up to twenty times a second per person.
       onLaser: (laser) => map.receiveLaser(laser),

@@ -36,6 +36,18 @@ export function peerHostId(): string {
   return id;
 }
 
+/**
+ * The host id derived from a table id: the same one every hosting, so the join link never changes and the players'
+ * per-host keys (`keyPerHost`) stay theirs across restarts of Obsidian or the plugin. A table id PeerJS would refuse
+ * (adjacent `-` or `_`, which the pattern takes as separators) is turned into its hex bytes, still deterministic.
+ */
+export function stableHostId(tableId: string): string {
+  if (PEER_ID_PATTERN.test(tableId)) return tableId;
+  let id = '';
+  for (const byte of new TextEncoder().encode(tableId)) id += byte.toString(16).padStart(2, '0');
+  return id;
+}
+
 /** A TransportError that is also a real Error, so it can be a promise rejection reason. */
 export class TransportFailure extends Error implements TransportError {
   constructor(readonly code: string, message: string) {

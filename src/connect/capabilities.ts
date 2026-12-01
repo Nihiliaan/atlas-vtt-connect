@@ -31,7 +31,7 @@ export const REQUIRED_MEMBERS: { readonly [K in keyof NeedMap]: ReadonlyArray<ke
   dice: ['roll', 'onRolled', 'publish'],
   lasers: ['onLocal', 'show'],
   lighting: ['playerVisibility', 'watch'],
-  measures: ['onLocal', 'apply', 'interrupt', 'restate'],
+  measures: ['onLocal', 'apply', 'interrupt', 'restate', 'create', 'removeById'],
   tokens: ['move'],
   ui: ['addToolbarItem', 'addPaletteSection', 'addDashboardTile', 'addViewMenuItems', 'addTokenMenuItems', 'addPanel', 'invalidate'],
   scenes: ['list', 'findByMap', 'getData', 'setData', 'readMap', 'addToCollection'],

@@ -9,6 +9,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "dev": "vite build --watch --mode dev",
     "build": "vite build",
     "build:page": "vite build -c vite.page.config.mts",
     "test": "vitest",

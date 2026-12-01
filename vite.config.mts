@@ -3,12 +3,24 @@ import react from '@vitejs/plugin-react';
 import module from 'node:module';
 import { atlasAliases } from './vite/atlasAliases.mts';
 import { noScriptElements } from './vite/noScriptElements.mts';
+import { copyPluginToDevVaults } from './scripts/copy-plugin.mjs';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
-/** The Obsidian plugin bundle. It writes dist/ and nothing else: never a vault (README, "Developing"). */
-export default defineConfig({
-  plugins: [react(), noScriptElements()],
+/** The Obsidian plugin bundle. Copies to `ATLAS_DEV_VAULTS` only in `--mode dev` (`npm run dev`). */
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    react(),
+    noScriptElements(),
+    ...(mode === 'dev'
+      ? [{
+        name: 'copy-plugin-dev',
+        closeBundle() {
+          copyPluginToDevVaults(import.meta.dirname);
+        },
+      }]
+      : []),
+  ],
   resolve: { alias: atlasAliases },
   css: { preprocessorOptions: { scss: { quietDeps: true } } },
   define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'development') },
@@ -34,4 +46,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

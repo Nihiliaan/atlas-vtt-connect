@@ -143,7 +143,7 @@ export class SheetHost implements SessionHandler {
 
   onMessage(player: SessionPlayer, message: ControlMessage): void {
     if (message.type !== 'sheet-roll' || !this.options.rollFor) return;
-    if (!this.options.control.controls(player.playerId, message.tokenId) || !this.limit.allow(player.playerId, this.now())) return;
+    if (!this.options.control.hasPermission(player.playerId, message.tokenId, 'inspect') || !this.limit.allow(player.playerId, this.now())) return;
     const found = this.sheetRoll(player, message.tokenId, message.roll);
     if (!found) return;
     const { side } = message.roll;
@@ -165,7 +165,7 @@ export class SheetHost implements SessionHandler {
    * formula and the ability it is named after. Null when the player has no such roll.
    */
   private sheetRoll(player: SessionPlayer, tokenId: string, ref: SheetRollRef): { formula: string; label: string } | null {
-    if (!this.options.control.controls(player.playerId, tokenId)) return null;
+    if (!this.options.control.hasPermission(player.playerId, tokenId, 'inspect')) return null;
     const scene = this.sceneOf(player.playerId);
     const token = scene?.snapshot.objects.tokens[tokenId];
     if (!scene || !isCharacter(token) || !Object.hasOwn(scene.shown, tokenId)) return null;
@@ -242,7 +242,7 @@ export class SheetHost implements SessionHandler {
 
   /** The player's sheets now; null while their scene is not at hand (they keep what they have). */
   private sheetsOf(playerId: string): TokenSheet[] | null {
-    const controlled = this.options.control.tokensOf(playerId);
+    const controlled = this.options.control.inspectTokensOf(playerId);
     if (controlled.length === 0) return [];
     const scene = this.sceneOf(playerId);
     if (!scene) return null;

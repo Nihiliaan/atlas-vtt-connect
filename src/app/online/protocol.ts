@@ -2,6 +2,7 @@
  * The online play wire format. Shared with the web player page, so this file
  * imports nothing but the scene wire format beside it: no Obsidian, no PIXI, no PeerJS.
  */
+import type { TokenPermission } from './control/tokenPermissions';
 import type { SceneCamera } from './scene/sceneCamera';
 import type { DiceSelection } from '@atlas-vtt/shared/rules';
 import type { PlayerDrawing, PlayerFogOp, PlayerNativeLighting, PlayerSceneBody, ScenePatchBody, ScenePoint } from './scene/sceneTypes';
@@ -113,8 +114,23 @@ export type ControlMessage =
   | ({ v: 1; type: 'scene-camera' } & SceneCamera)
   | SceneStateMessage
   | SceneLookMessage
-  /** GM to one player: the tokens that player may move, for this session. */
-  | { v: 1; type: 'token-control'; tokenIds: string[] }
+  /** GM to one player: the tokens that player may move, see by, and per-token 4-bit permissions. */
+  | { v: 1; type: 'token-control'; tokenIds: string[]; sightIds?: string[]; permissions?: Record<string, number> }
+  /** GM to one player: capability keys derived from each token's O(1) lock for local persistence. */
+  | { v: 1; type: 'token-keys'; keys: Array<{ tokenId: string; perm: TokenPermission; key: string }> }
+  /** Player to GM on join/reclaim: cached capability keys to restore permissions against current token locks. */
+  | { v: 1; type: 'token-claim'; keys: Array<{ tokenId: string; perm: TokenPermission; key: string }> }
+  /** Player to GM: edit mutable attributes on a token for which the player holds `edit` permission. */
+  | {
+    v: 1; type: 'token-edit'; sceneId: string; tokenId: string;
+    changes: {
+      conditions?: string[];
+      resources?: Record<string, { value: number; max?: number }>;
+      rotation?: number;
+      ringColor?: string;
+      showNameplate?: boolean;
+    };
+  }
   /** Player to GM, once per drop: where the player let go of one of their tokens, in world units. */
   | { v: 1; type: 'token-move'; sceneId: string; tokenId: string; x: number; y: number }
   /**
@@ -145,7 +161,7 @@ export type ControlMessage =
    * the GM's own), and their colour. Unsequenced, like `laser`: an older page that ignores it sees
    * no gap in its `seq` run. Nothing is stored but the relay's window of recent events.
    */
-  | { v: 1; type: 'tool-event'; sceneId: string; seq: number; ev: ToolEvent; from?: string; color?: string }
+  | { v: 1; type: 'tool-event'; sceneId: string; seq: number; ev: ToolEvent; from?: string; color?: string ; tier?: 'owner' | 'write' | 'visible' }
   /** Player to GM: a run of numbers of someone's events was broken; the GM serves what it still has, and asks the sender to restate when its window no longer reaches. */
   | { v: 1; type: 'tool-resend'; from: string; after: number }
   /** GM to one sender: a reader's window no longer reaches; say your tool calls as they stand now. */
@@ -187,11 +203,15 @@ export type ControlMessage =
    */
   | { v: 1; type: 'ar-view'; sceneId: string; pose: ArPose | null }
   /** Player to GM: the marker sheets on the table as this phone learnt them (`tools/arTable.ts`), for the GM to place on the map. */
-  | { v: 1; type: 'ar-survey'; sceneId: string; survey: ArSurvey };
+  | { v: 1; type: 'ar-survey'; sceneId: string; survey: ArSurvey }
+  /** GM to players: native `TableLog` snapshot, entry delta, presence, or refusal payload. */
+  | { v: 1; type: 'table-log'; payload: unknown }
+  /** Player to GM: native `TableLog` action (`chat`, `chat-edit`, `chat-remove`, `react`, or `log-roll`). */
+  | { v: 1; type: 'table-log-action'; action: Record<string, unknown> };
 
 /** What an admitted player may send besides `ping`, `pong` and `bye`; the GM drops every other type from a player. */
 export const PLAYER_MESSAGE_TYPES: ReadonlySet<ControlMessage['type']> = new Set<ControlMessage['type']>([
-  'scene-resync', 'token-move', 'token-drag', 'dice-roll', 'dice-result', 'laser', 'tool-event', 'tool-resend', 'sheet-roll', 'map-ping', 'map-template', 'note-request', 'board-request', 'ar-view', 'ar-survey', 'map-spell', 'player-color',
+  'scene-resync', 'token-move', 'token-drag', 'token-claim', 'token-edit', 'dice-roll', 'dice-result', 'laser', 'tool-event', 'tool-resend', 'sheet-roll', 'map-ping', 'map-template', 'note-request', 'board-request', 'ar-view', 'ar-survey', 'map-spell', 'player-color', 'table-log-action',
 ]);
 
 export type Decoded =
@@ -204,6 +224,35 @@ type Fields = Record<string, unknown>;
 
 const isString = (value: unknown, max = 1024): value is string => typeof value === 'string' && value.length <= max;
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+const VALID_PERMS = new Set<string>(['sight', 'inspect', 'edit', 'move']);
+
+function isTokenPermissionsMap(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > MAX_CONTROLLED_TOKENS) return false;
+  return entries.every(([id, mask]) => isSceneId(id) && typeof mask === 'number' && Number.isInteger(mask) && mask >= 0 && mask <= 15);
+}
+
+function isTokenKeyList(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > MAX_CONTROLLED_TOKENS * 4) return false;
+  return value.every((entry) => {
+    if (typeof entry !== 'object' || entry === null) return false;
+    const { tokenId, perm, key } = entry as Record<string, unknown>;
+    return isSceneId(tokenId) && typeof perm === 'string' && VALID_PERMS.has(perm) && typeof key === 'string' && key.length > 0 && key.length <= 128;
+  });
+}
+
+function isTokenEditChanges(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (record.conditions !== undefined && (!Array.isArray(record.conditions) || !record.conditions.every((c) => typeof c === 'string'))) return false;
+  if (record.rotation !== undefined && !isNumber(record.rotation)) return false;
+  if (record.ringColor !== undefined && typeof record.ringColor !== 'string') return false;
+  if (record.showNameplate !== undefined && typeof record.showNameplate !== 'boolean') return false;
+  if (record.resources !== undefined && (typeof record.resources !== 'object' || record.resources === null || Array.isArray(record.resources))) return false;
+  return true;
+}
 const isRecord = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function isDeviceProof(value: unknown): value is DeviceProof {
@@ -244,7 +293,12 @@ const VALIDATORS: Record<ControlMessage['type'], (m: Fields) => boolean> = {
   'scene-state': (m) => isSceneState(m),
   'scene-look': (m) => isSceneLook(m),
   'token-control': (m) => Array.isArray(m.tokenIds) && m.tokenIds.length <= MAX_CONTROLLED_TOKENS
-    && m.tokenIds.every((id) => isSceneId(id)),
+    && m.tokenIds.every((id) => isSceneId(id))
+    && (m.sightIds === undefined || (Array.isArray(m.sightIds) && m.sightIds.length <= MAX_CONTROLLED_TOKENS && m.sightIds.every((id) => isSceneId(id))))
+    && (m.permissions === undefined || isTokenPermissionsMap(m.permissions)),
+  'token-keys': (m) => isTokenKeyList(m.keys),
+  'token-claim': (m) => isTokenKeyList(m.keys),
+  'token-edit': (m) => isSceneId(m.sceneId) && isSceneId(m.tokenId) && isTokenEditChanges(m.changes),
   // Any number: one JSON reads as Infinity (`1e400`) is the GM's check to refuse, not a broken message.
   'token-move': (m) => isSceneId(m.sceneId) && isSceneId(m.tokenId) && typeof m.x === 'number' && typeof m.y === 'number',
   'token-move-refused': (m) => isSceneId(m.tokenId),
@@ -282,6 +336,8 @@ const VALIDATORS: Record<ControlMessage['type'], (m: Fields) => boolean> = {
   'board-camera': (m) => m.camera === null || isBoardCamera(m.camera),
   'ar-view': (m) => isSceneId(m.sceneId) && (m.pose === null || isArPose(m.pose)),
   'ar-survey': (m) => isSceneId(m.sceneId) && isArTable(m.survey),
+  'table-log': (m) => m.payload !== undefined,
+  'table-log-action': (m) => isRecord(m.action) && typeof m.action.t === 'string',
 };
 
 export function encodeControl(message: ControlMessage): string {

@@ -29,7 +29,7 @@ export function onlinePaletteSection(env: PaletteEnv): PaletteSection {
           ? [{ id: 'everyone-back', icon: 'users', label: EVERYONE_BACK_COMMAND, keywords: ['online', 'players', 'scene', 'split'], run: () => env.service.everyoneBack() }]
           : []),
         ...(onlineSessionStore.getState().status === 'hosting'
-          ? [{ id: 'stop-online-session', icon: 'power', label: STOP_SESSION_LABEL, keywords: ['online', 'end', 'host'], run: () => env.service.stop() }]
+          ? [{ id: 'stop-online-session', icon: 'power', label: STOP_SESSION_LABEL, keywords: ['online', 'end', 'host'], run: () => env.service.stop({ forget: true }) }]
           : []),
       ];
     },

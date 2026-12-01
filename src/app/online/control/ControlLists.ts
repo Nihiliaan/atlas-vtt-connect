@@ -15,6 +15,7 @@ import { ResyncThrottle } from '../scene/ResyncThrottle';
 import type { SceneSession } from '../scene/sceneContracts';
 import { admitted } from '../scene/slotAudience';
 import type { SlotChange, SlotProjection } from '../scene/slotViews';
+import { PERMISSION_BITS } from './tokenPermissions';
 import type { TokenControl } from './TokenControl';
 
 export interface ControlListsOptions {
@@ -24,13 +25,28 @@ export interface ControlListsOptions {
   projection: Pick<SlotProjection, 'slotOf' | 'audience' | 'splitActive' | 'onSlotChange'>;
 }
 
-const sameList = (a: readonly string[] | undefined, b: readonly string[]): boolean => a?.length === b.length && a.every((id, index) => id === b[index]);
+interface SentState {
+  readonly tokenIds: readonly string[];
+  readonly sightIds: readonly string[];
+  readonly permissions: Readonly<Record<string, number>>;
+}
+
+function sameList(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  return a?.length === b.length && a.every((id, index) => id === b[index]);
+}
+
+function samePermissions(a: Readonly<Record<string, number>> | undefined, b: Readonly<Record<string, number>>): boolean {
+  if (!a) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  return keysA.length === keysB.length && keysB.every((key) => a[key] === b[key]);
+}
 
 export class ControlLists implements SessionHandler {
   private readonly stops: Array<() => void> = [];
   private readonly resyncs = new ResyncThrottle(RESYNC_MIN_INTERVAL_MS);
-  /** The list each player was sent last, so a projection that changes nothing for them sends nothing. */
-  private readonly sent = new Map<string, readonly string[]>();
+  /** The state each player was sent last, so a projection that changes nothing for them sends nothing. */
+  private readonly sent = new Map<string, SentState>();
   private split = false;
 
   constructor(private readonly options: ControlListsOptions) {}
@@ -63,12 +79,22 @@ export class ControlLists implements SessionHandler {
     this.sent.delete(player.playerId);
   }
 
-  /** The player's tokens; while split, only those their own scene's projection shows (P5). */
-  private listOf(playerId: string): string[] {
-    const tokenIds = this.options.control.tokensOf(playerId);
-    if (!this.options.projection.splitActive()) return tokenIds;
-    const tokens = this.options.projection.slotOf(playerId)?.lastSent?.tokens ?? {};
-    return tokenIds.filter((tokenId) => Object.hasOwn(tokens, tokenId));
+  /** The player's tokens and 4-bit permissions; while split, only those their own scene's projection shows (P5). */
+  private stateOf(playerId: string): SentState {
+    const rawPerms = this.options.control.permissionsOf(playerId);
+    const split = this.options.projection.splitActive();
+    const visible = split ? (this.options.projection.slotOf(playerId)?.lastSent?.tokens ?? {}) : null;
+    const permissions: Record<string, number> = {};
+    for (const [tokenId, mask] of Object.entries(rawPerms)) {
+      if (!visible || Object.hasOwn(visible, tokenId)) permissions[tokenId] = mask;
+    }
+    const tokenIds = Object.entries(permissions)
+      .filter(([, mask]) => (mask & PERMISSION_BITS.move) !== 0)
+      .map(([id]) => id);
+    const sightIds = Object.entries(permissions)
+      .filter(([, mask]) => (mask & PERMISSION_BITS.sight) !== 0)
+      .map(([id]) => id);
+    return { tokenIds, sightIds, permissions };
   }
 
   private scenesChanged(change: SlotChange): void {
@@ -93,13 +119,24 @@ export class ControlLists implements SessionHandler {
   }
 
   private sendIfChanged(playerId: string): void {
-    if (!sameList(this.sent.get(playerId), this.listOf(playerId))) this.send(playerId);
+    const prev = this.sent.get(playerId);
+    const next = this.stateOf(playerId);
+    if (prev && sameList(prev.tokenIds, next.tokenIds) && sameList(prev.sightIds, next.sightIds) && samePermissions(prev.permissions, next.permissions)) {
+      return;
+    }
+    this.send(playerId);
   }
 
   /** The session sends to admitted players only, so a gone or removed player gets nothing. */
   private send(playerId: string): void {
-    const tokenIds = this.listOf(playerId);
-    this.sent.set(playerId, tokenIds);
-    this.options.session.send(playerId, { v: 1, type: 'token-control', tokenIds });
+    const next = this.stateOf(playerId);
+    this.sent.set(playerId, next);
+    this.options.session.send(playerId, {
+      v: 1,
+      type: 'token-control',
+      tokenIds: [...next.tokenIds],
+      sightIds: [...next.sightIds],
+      permissions: { ...next.permissions },
+    });
   }
 }

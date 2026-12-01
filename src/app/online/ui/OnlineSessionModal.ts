@@ -66,7 +66,7 @@ export class OnlineSessionModal extends Modal {
 
     const footer = el.createDiv({ cls: 'atlas-connect-session-modal__footer' });
     if (state.status === 'hosting') {
-      footer.createEl('button', { cls: 'mod-warning', text: 'Stop session' }).addEventListener('click', () => this.service.stop());
+      footer.createEl('button', { cls: 'mod-warning', text: 'Stop session' }).addEventListener('click', () => this.service.stop({ forget: true }));
     } else {
       const start = footer.createEl('button', { cls: 'mod-cta', text: state.status === 'error' ? 'Try again' : 'Start session' });
       start.disabled = state.status === 'starting';

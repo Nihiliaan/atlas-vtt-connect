@@ -92,10 +92,22 @@ export function atlasMeasurement(measurement: PlayerMeasurement): RemoteMeasurem
  * stand-ins the GM's projection decided on (neutral conditions, bar definitions per token, the initiative's grouping
  * and health bars). Without a scene: nothing to move and Atlas's default measurement.
  */
-export function remotePlayerState(scene: PlayerScene | null, movableTokenIds: readonly string[]): RemotePlayerState {
+export type ExtRemotePlayerState = RemotePlayerState & {
+  sightTokenIds?: readonly string[];
+  tokenPermissions?: Readonly<Record<string, number>>;
+};
+
+export function remotePlayerState(
+  scene: PlayerScene | null,
+  movableTokenIds: readonly string[],
+  sightTokenIds?: readonly string[],
+  tokenPermissions?: Readonly<Record<string, number>>,
+): ExtRemotePlayerState {
   const health = atlasInitiativeHealth(scene?.initiative ?? null);
   return {
     movableTokenIds: [...movableTokenIds],
+    ...(sightTokenIds !== undefined ? { sightTokenIds: [...sightTokenIds] } : {}),
+    ...(tokenPermissions !== undefined ? { tokenPermissions: { ...tokenPermissions } } : {}),
     measurement: atlasMeasurement(scene?.measurement ?? withMeasurementDefaults(undefined)),
     tokenUi: {
       conditions: scene ? neutralConditions(scene.tokens) : [],

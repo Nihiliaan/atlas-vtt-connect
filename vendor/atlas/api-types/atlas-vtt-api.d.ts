@@ -92,6 +92,10 @@ declare interface WireMeasure {
     color?: string;
     effect?: string;
     aura?: { token: string; reach: number };
+    /** v4: who besides its maker and the GM may do what (`hidden`/`visible`/`write`, by session id); unnamed sessions read. */
+    grants?: Readonly<Record<string, 'hidden' | 'visible' | 'write' | 'owner'>>;
+    /** v4: the authoritative entity's id, told by the GM's broadcasts — how every client's mirror knows which entity a call names. */
+    id?: string;
     /** Who made the kept measurement: the sender's session id, or the GM's own name for itself. */
     by?: string;
 }
@@ -109,7 +113,7 @@ declare type ToolEvent =
   | { tool: 'measure'; action: 'waypoint'; series: number; x: number; y: number }
   | { tool: 'measure'; action: 'end'; series: number; x: number; y: number }
   | { tool: 'measure'; action: 'keep'; series: number; measure: WireMeasure }
-  | { tool: 'measure'; action: 'remove'; series: number }
+  | { tool: 'measure'; action: 'remove'; series: number; id?: string }
   | { tool: 'drag'; action: 'start'; series: number; token: string; cells: number; snaps: boolean; x: number; y: number }
   | { tool: 'drag'; action: 'move'; series: number; x: number; y: number }
   | { tool: 'drag'; action: 'waypoint'; series: number; x: number; y: number }
@@ -118,13 +122,16 @@ declare type ToolEvent =
   | { tool: 'draw'; action: 'move'; series: number; x: number; y: number }
   | { tool: 'draw'; action: 'end'; series: number; x: number; y: number }
   | { tool: 'draw'; action: 'keep'; series: number; drawing: WireDrawing }
+  | { tool: 'draw'; action: 'keep-text'; series: number; text: Record<string, unknown> }
+  | { tool: 'draw'; action: 'update'; series: number; ids: readonly string[]; changes: Record<string, unknown>; places?: Readonly<Record<string, Record<string, unknown>>> }
+  | { tool: 'draw'; action: 'remove'; series: number; ids: readonly string[] }
   | { action: 'clear' };
 
 export declare interface MeasuresApi {
     /** The view's own tool calls, told one event at a time as they happen; what the GM keeps to themselves is never told. */
     onLocal(viewId: ViewId, listener: (ev: ToolEvent) => void): Disposer;
     /** Puts one of other people's tool calls into the view's own tools' rendering. */
-    apply(viewId: ViewId, sender: string, color: string | undefined, ev: ToolEvent): void;
+    apply(viewId: ViewId, sender: string, color: string | undefined, ev: ToolEvent, tier?: 'owner' | 'write' | 'visible'): void;
     /** The scene the view shows is another: every open series of the old one is let go; what was kept stays. */
     interrupt(viewId: ViewId): void;
     /** Says the view's own tool calls as they stand now, through the `onLocal` listeners. */
@@ -133,12 +140,18 @@ export declare interface MeasuresApi {
     create(viewId: ViewId, by: string, measure: WireMeasure, colorFallback?: string): string | null;
     /** Creates the drawing as this view's own scene fact, `by` its maker; returns its id, or null where it cannot be made. */
     createDrawing(viewId: ViewId, by: string, drawing: WireDrawing): string | null;
+    createText?(viewId: ViewId, by: string, text: Record<string, unknown>): string | null;
+    updateAnnotations?(viewId: ViewId, by: string, ids: readonly string[], changes: Record<string, unknown>, places?: Readonly<Record<string, Record<string, unknown>>>): void;
+    removeAnnotations?(viewId: ViewId, by: string, ids: readonly string[]): void;
     /** Deletes the view's kept measurement `id`. */
     removeById(viewId: ViewId, id: string): void;
     /** Updates the view's kept measurement `id` to `measure` whole: what an editor's change is on the authoritative view. Optional: an Atlas without it takes keeps as new entities. */
     updateById?(viewId: ViewId, id: string, measure: WireMeasure, colorFallback?: string): void;
     /** The id of the view's kept measurement that `by` made with exactly this shape and points, or null: how a re-told keep after the sender's renumbering (a reload of Atlas) finds its entity instead of making a second one. Optional: an Atlas without it takes every keep as new. */
     idOfContent?(viewId: ViewId, by: string, shape: WireMeasure['shape'], pts: readonly number[]): string | null;
+
+    /** v4: who is at the table of `viewId`, by session id and name — the audience a permission editor grants tiers to. Fed by the session's roster. Optional: an Atlas without it has no permission editor. */
+    setAudience?(viewId: ViewId, audience: ReadonlyArray<{ id: string; name: string }>, selfId?: string): void;
 }
 
 export declare interface AtlasExtension {
@@ -621,6 +634,8 @@ export declare interface DrawingStroke {
     opacity: number;
     /** Key into `MAP_ICON_SVG`; only set when `type` is `'icon'` */
     icon?: string;
+    by?: string;
+    grants?: Record<string, 'hidden' | 'visible' | 'write' | 'owner'>;
 }
 
 /**
@@ -1282,6 +1297,8 @@ export declare interface RemoteStatusAction {
     label: string;
     /** Lucide name, drawn before the label. */
     icon?: string;
+    by?: string;
+    grants?: Record<string, 'hidden' | 'visible' | 'write' | 'owner'>;
 }
 
 /**
@@ -1702,6 +1719,8 @@ export declare interface TextElement {
     rotation?: number;
     /** Text scale multiplier (default 1) */
     scale?: number;
+    by?: string;
+    grants?: Record<string, 'hidden' | 'visible' | 'write' | 'owner'>;
 }
 
 export declare interface TimerWidget extends Widget {

@@ -20,7 +20,7 @@ export interface OnlineSceneSink {
   /** The scene's raw lighting inputs (`scene-lighting`), or null (unlit): a view that lights itself with Atlas's own engine reads them; others leave it out. */
   lighting?(lighting: PlayerNativeLighting | null, sceneId: string): void;
   camera(camera: SceneCamera): void;
-  control(tokenIds: readonly string[]): void;
+  control(tokenIds: readonly string[], sightIds?: readonly string[], permissions?: Readonly<Record<string, number>>): void;
   moveRefused(tokenId: string): void;
   /** The scene shown was paused (the GM is on another scene) or is live again. */
   paused?(paused: boolean): void;
@@ -32,7 +32,7 @@ export interface OnlineSceneSink {
   ownRoll(entry: DiceLogEntry): void;
   laser(laser: PlayerLaser): void;
   /** Someone else's tool call, at its place in their run of numbers; a view that draws none leaves it out. */
-  toolEvent?(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void;
+  toolEvent?(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string; tier?: 'owner' | 'write' | 'visible' }): void;
   /** The GM asks for this player's tool calls as they stand now; a view without the measures leaves it out. */
   toolRestatement?(): void;
   /** The sheets of the tokens this player controls; a view that shows none leaves it out. */

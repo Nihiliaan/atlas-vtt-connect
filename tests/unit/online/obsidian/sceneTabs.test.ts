@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { App } from 'obsidian';
 import type { AtlasCapability } from '@atlas-vtt/api-types';
 import { OnlineJoinService, type OnlineSceneSink } from '../../../../src/app/online/obsidian/OnlineJoinService';
-import { ONLINE_SCENE_VIEW_TYPE } from '../../../../src/app/online/obsidian/onlineSceneTab';
 import { openSceneTab } from '../../../../src/app/online/obsidian/sceneTabs';
 import { connectingPlugin, FakeAtlas } from '../../../fake/FakeAtlas';
 import { memorySettings } from '../../connect/memorySettings';
@@ -52,28 +51,31 @@ describe('openSceneTab', () => {
     expect(t.sinks).toHaveLength(1);
   });
 
-  it("opens Connect's Canvas tab on an Atlas without the remote view", async () => {
+  it('returns false and opens no fallback tab on an Atlas without the remote view', async () => {
     const t = world(['views', 'ui', 'lasers', 'settings']);
-    await t.open();
-    expect(t.leaf.setViewState).toHaveBeenCalledWith({ type: ONLINE_SCENE_VIEW_TYPE, active: true });
+    await expect(t.open()).resolves.toBe(false);
+    expect(t.leaf.setViewState).not.toHaveBeenCalled();
     expect(t.atlas.remoteViews.all()).toHaveLength(0);
   });
 
-  it('falls back to the Canvas tab when the remote view does not open', async () => {
+  it('returns false and opens no fallback tab when the remote view does not open', async () => {
     const t = world(WITH_REMOTE);
     t.atlas.remoteViews.failOpen = true;
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await t.open();
-    expect(t.leaf.setViewState).toHaveBeenCalledWith({ type: ONLINE_SCENE_VIEW_TYPE, active: true });
+    await expect(t.open()).resolves.toBe(false);
+    expect(t.leaf.setViewState).not.toHaveBeenCalled();
   });
 
-  it('closes the view when there is no session to show, and leaves the session when the player closes it', async () => {
+  it('closes the view when there is no session to show, and leaves the session when the player closes it (a beat late, so a binding teardown can still suspend it)', async () => {
+    vi.useFakeTimers();
     const none = world(WITH_REMOTE, false);
     await none.open();
     expect(none.atlas.remoteViews.all()[0]?.closed).toBe(true);
     const t = world(WITH_REMOTE);
     await t.open();
     t.atlas.remoteViews.latest().close();
+    await vi.advanceTimersByTimeAsync(500);
     expect(t.leave).toHaveBeenCalledOnce();
+    vi.useRealTimers();
   });
 });

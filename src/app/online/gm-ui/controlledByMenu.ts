@@ -1,27 +1,91 @@
 /**
  * "Controlled by" in a character token's context menu while an online session runs: every admitted player
- * as a checkbox that leaves the menu open (`keepOpen`, API 1.13.0), so several players can be ticked in a row, as in
- * the fork. Assignments live in the session's `TokenControl`, never in token data. Read through `onlineSessionStore`.
- * The menu is read again after every assignment and player change (`invalidate`): an open submenu follows its ticks.
- * An Atlas before 1.13.0 ignores `keepOpen` and closes the menu on each choice.
+ * gets a submenu with presets ("Full control", "Observer") and the 4 orthogonal permissions
+ * (`sight`, `inspect`, `edit`, `move`), each with `keepOpen: true`. Grants and revocations go through
+ * `TokenControlHost` so the token's O(1) capability lock (`TokenEntity.lock`) issues or rotates keys.
  */
 import type { MenuItem, TokenMenuContext } from '@atlas-vtt/api-types';
 import type { TokenControl } from '../control/TokenControl';
+import { TOKEN_PERMISSIONS, type TokenPermission } from '../control/tokenPermissions';
 import type { SessionPlayer } from '../GmSession';
-import { onlineSessionStore } from '../onlineSessionStore';
+import { onlineSessionStore, type TokenPermissionGrantHost } from '../onlineSessionStore';
 
 export const CONTROLLED_BY_LABEL = 'Controlled by';
 export const NO_PLAYERS_LABEL = 'No players connected';
 
-function playerItems(control: TokenControl, players: readonly SessionPlayer[], tokenId: string): MenuItem[] {
+const PERM_LABELS: Readonly<Record<TokenPermission, string>> = {
+  sight: 'Sight',
+  inspect: 'Inspect',
+  edit: 'Edit',
+  move: 'Move',
+};
+
+function permissionItems(
+  control: TokenControl,
+  grantHost: TokenPermissionGrantHost | null,
+  viewId: string,
+  player: SessionPlayer,
+  tokenId: string,
+): MenuItem[] {
+  const caps = control.capabilitiesOf(player.playerId, tokenId);
+  const allGranted = TOKEN_PERMISSIONS.every((perm) => caps[perm]);
+  const observerGranted = caps.sight && caps.inspect && !caps.edit && !caps.move;
+
+  const setOne = (perm: TokenPermission, next: boolean): void => {
+    if (grantHost) grantHost.grantPermission(viewId, tokenId, player.playerId, perm, next);
+    else control.setPermission(tokenId, player.playerId, perm, next);
+  };
+  const setAll = (next: boolean): void => {
+    if (grantHost) grantHost.grantAllPermissions(viewId, tokenId, player.playerId, next);
+    else control.set(tokenId, player.playerId, next);
+  };
+
+  return [
+    {
+      label: 'Full control',
+      checked: allGranted,
+      keepOpen: true,
+      onClick: () => setAll(!allGranted),
+    },
+    {
+      label: 'Observer (Sight + Inspect)',
+      checked: observerGranted,
+      keepOpen: true,
+      onClick: () => {
+        setOne('sight', true);
+        setOne('inspect', true);
+        setOne('edit', false);
+        setOne('move', false);
+      },
+    },
+    ...TOKEN_PERMISSIONS.map((perm): MenuItem => ({
+      label: PERM_LABELS[perm],
+      checked: caps[perm],
+      keepOpen: true,
+      onClick: () => setOne(perm, !caps[perm]),
+    })),
+  ];
+}
+
+function playerItems(
+  control: TokenControl,
+  grantHost: TokenPermissionGrantHost | null,
+  viewId: string,
+  players: readonly SessionPlayer[],
+  tokenId: string,
+): MenuItem[] {
   const admitted = players.filter((player) => player.status === 'admitted');
   if (admitted.length === 0) return [{ label: NO_PLAYERS_LABEL, disabled: true }];
-  return admitted.map((player): MenuItem => ({
-    label: player.name,
-    checked: control.controls(player.playerId, tokenId),
-    keepOpen: true,
-    onClick: () => control.set(tokenId, player.playerId, !control.controls(player.playerId, tokenId)),
-  }));
+  return admitted.map((player): MenuItem => {
+    const caps = control.capabilitiesOf(player.playerId, tokenId);
+    const anyGranted = TOKEN_PERMISSIONS.some((perm) => caps[perm]);
+    return {
+      label: player.name,
+      checked: anyGranted,
+      keepOpen: true,
+      submenu: permissionItems(control, grantHost, viewId, player, tokenId),
+    };
+  });
 }
 
 /**
@@ -31,8 +95,12 @@ function playerItems(control: TokenControl, players: readonly SessionPlayer[], t
  */
 export function controlledByProvider(): (ctx: TokenMenuContext) => MenuItem[] {
   return (ctx) => {
-    const { status, tokenControl, players } = onlineSessionStore.getState();
+    const { status, tokenControl, tokenControlHost, players } = onlineSessionStore.getState();
     if (ctx.isPlayerView || ctx.kind !== 'map' || ctx.tokenKind !== 'character' || status !== 'hosting' || !tokenControl) return [];
-    return [{ label: CONTROLLED_BY_LABEL, icon: 'users', submenu: playerItems(tokenControl, players, ctx.tokenId) }];
+    return [{
+      label: CONTROLLED_BY_LABEL,
+      icon: 'users',
+      submenu: playerItems(tokenControl, tokenControlHost, ctx.viewId, players, ctx.tokenId),
+    }];
   };
 }

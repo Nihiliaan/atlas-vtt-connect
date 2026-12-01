@@ -31,6 +31,8 @@ export interface Joined {
   lighting: { sceneId: string; lighting: PlayerNativeLighting | null } | null;
   camera: SceneCamera | null;
   control: readonly string[];
+  sightIds?: readonly string[] | undefined;
+  permissions?: Readonly<Record<string, number>> | undefined;
   dice: readonly DiceLogEntry[];
   /** The scene shown is paused: the GM is on another scene. */
   paused: boolean;
@@ -50,6 +52,11 @@ export interface Joined {
   boardCamera?: BoardCamera | null;
   /** This admission asked the GM for the board (`board-request`): asked once, again after a new admission. */
   boardAsked?: boolean;
+  /**
+   * The join resumes a session this device was admitted to before (a Reconnect, or the service's auto-resume after
+   * an Atlas reload): its sessions retry from the first failure too, for the GM may not be up yet.
+   */
+  resuming?: boolean;
   ids: JoinIdentity;
 }
 
@@ -66,6 +73,8 @@ export interface FlowHost {
   playerColor?(): string | null;
   /** The GM offered the board (or took it away): a tab that wants it asks now. */
   boardOffered?(joined: Joined): void;
+  /** Native `TableLog` message arrived from the GM. */
+  tableLog?(payload: unknown): void;
 }
 
 /** Starts the player session of `joined`; what it hears goes to the tab through `host.sink()`. */
@@ -79,6 +88,7 @@ export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSessio
     playerKey: joined.playerKey,
     clientVersion: host.clientVersion,
     clientKind: 'obsidian',
+    ...(joined.resuming ? { resume: true } : {}),
     // The colour the player picked last time goes to the GM on each admission.
     color: () => host.playerColor?.() ?? null,
     ...(share ? { share } : {}),
@@ -105,10 +115,12 @@ export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSessio
       joined.camera = camera;
       host.sink()?.camera(camera);
     },
-    onControl: (tokenIds) => {
+    onControl: (tokenIds, sightIds, permissions) => {
       if (!current()) return;
       joined.control = tokenIds;
-      host.sink()?.control(tokenIds);
+      joined.sightIds = sightIds;
+      joined.permissions = permissions;
+      host.sink()?.control(tokenIds, sightIds, permissions);
     },
     onMoveRefused: (tokenId) => { if (current()) host.sink()?.moveRefused(tokenId); },
     onSceneState: (paused) => {
@@ -130,6 +142,7 @@ export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSessio
       // Only live rolls are thrown: a replay, or what `catchUp` hands a tab, repeats old ones.
       for (const entry of ownRolls(fresh)) host.sink()?.ownRoll(entry);
     },
+    onTableLog: (payload) => { if (current()) host.tableLog?.(payload); },
     onLaser: (laser) => { if (current()) host.sink()?.laser(laser); },
     onToolEvent: (event) => { if (current()) host.sink()?.toolEvent?.(event); },
     onToolRestatement: () => { if (current()) host.sink()?.toolRestatement?.(); },
@@ -183,7 +196,7 @@ export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSessio
 export function catchUp(sink: OnlineSceneSink, joined: Joined, session: PlayerSession): void {
   const steps: Array<() => void> = [
     () => sink.session(session.state),
-    () => sink.control(joined.control),
+    () => sink.control(joined.control, joined.sightIds, joined.permissions),
     () => sink.diceLog(joined.dice),
     () => sink.scene(joined.scene),
     () => { if (joined.lighting) sink.lighting?.(joined.lighting.lighting, joined.lighting.sceneId); },

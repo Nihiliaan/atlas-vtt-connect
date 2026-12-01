@@ -4,7 +4,8 @@
  * so it imports nothing from Obsidian.
  */
 import type { DiceSelection } from '@atlas-vtt/shared/rules';
-import { decodeControl, encodeControl, type DeviceProof, type PresencePlayer, type TableProof } from './protocol';
+import { decodeControl, encodeControl, type DeviceProof, type PresencePlayer, type TableProof, type ControlMessage } from './protocol';
+import { loadTokenKeys, saveTokenKeys } from './control/tokenKeyVault';
 import { PlayerSceneInbox } from './playerSessionScene';
 import type { BoardCamera, BoardExtras } from './scene/boardTypes';
 import type { SceneCamera } from './scene/sceneCamera';
@@ -40,6 +41,8 @@ export interface PlayerSessionState {
 
 export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
 export const RECONNECT_GIVE_UP_MS = 300_000;
+/** How long a resuming join retries before it gives up: the GM's Obsidian may be reloading or rebuilding for a while. */
+export const RESUME_GIVE_UP_MS = 600_000;
 
 /** The image loader's view of the session: the session only passes assets-channel data through. */
 export interface PlayerAssetHandler {
@@ -71,8 +74,8 @@ export interface PlayerSessionOptions {
   onLighting?(lighting: PlayerNativeLighting | null, sceneId: string): void;
   /** The GM's latest camera, whatever its scene: the map view uses it once that scene is shown. */
   onCamera?(camera: SceneCamera): void;
-  /** The tokens this player may move: the GM's latest `token-control` list; empty once the session is over. */
-  onControl?(tokenIds: readonly string[]): void;
+  /** The tokens this player may move, see by, and per-token 4-bit permissions; empty once the session is over. */
+  onControl?(tokenIds: readonly string[], sightIds?: readonly string[], permissions?: Readonly<Record<string, number>>): void;
   /** The GM refused this player's move of the token. */
   onMoveRefused?(tokenId: string): void;
   /** The scene shown was paused (the GM is on another scene) or is live again. */
@@ -81,10 +84,12 @@ export interface PlayerSessionOptions {
   onDiceLook?(look: string | null): void;
   /** Dice log entries from the GM, newest first; `replay` replaces the log (sent on every admission). */
   onDiceLog?(entries: readonly DiceLogEntry[], replay: boolean): void;
+  /** Native `TableLog` snapshot, entry delta, presence, or refusal payload from the GM. */
+  onTableLog?(payload: unknown): void;
   /** Someone else's laser: its new points, for the scene `sceneId`. */
   onLaser?(laser: PlayerLaser): void;
   /** Someone else's tool call, at its place in their run of numbers, for the scene `sceneId`. */
-  onToolEvent?(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string }): void;
+  onToolEvent?(event: { from: string; sceneId: string; seq: number; ev: ToolEvent; color?: string; tier?: 'owner' | 'write' | 'visible' }): void;
   /** The GM asks this player to say their tool calls as they stand now (a reader's window no longer reached). */
   onToolRestatement?(): void;
   /** The sheets of the tokens this player controls (`token-sheets`): their exact numbers and stat blocks. */
@@ -107,6 +112,11 @@ export interface PlayerSessionOptions {
   onBoardCamera?(camera: BoardCamera | null): void;
   /** An Obsidian player's device proof for the link's table, sent with every join of this session. */
   device?: DeviceProof;
+  /**
+   * A join that resumes a session this device was admitted to before (an Atlas reload, the GM's hosting coming
+   * back): retries go on from the first failure too, the GM's side may just not be up yet, and for longer.
+   */
+  resume?: boolean;
   /** Gets the assets channel while admitted (the join page's image loader). */
   assets?: PlayerAssetHandler;
   /** Sharing's end of the assets channel (Obsidian clients only). */
@@ -129,6 +139,8 @@ export class PlayerSession {
   private retryTimer: number | null = null;
   private assetLink: PeerLink | null = null;
   private controlled: readonly string[] = [];
+  private sightIds: readonly string[] = [];
+  private permissions: Readonly<Record<string, number>> = {};
   private tableProof: TableProof | null = null;
   /** The latest board offer took `dice-result`. */
   private takesDiceResults = false;
@@ -193,6 +205,13 @@ export class PlayerSession {
   sendDiceRoll(dice: DiceSelection, modifier: number, advantage?: AdvantageSide): boolean {
     if (this.finished || this.state.status !== 'admitted' || !this.link) return false;
     this.link.send('control', encodeControl({ v: 1, type: 'dice-roll', dice, modifier, ...(advantage ? { advantage } : {}) }));
+    return true;
+  }
+
+  /** Sends a native `TableLog` action (`chat`, `chat-edit`, `chat-remove`, `react`, or `log-roll`) to the GM. */
+  sendTableLogAction(action: Record<string, unknown>): boolean {
+    if (this.finished || this.state.status !== 'admitted' || !this.link) return false;
+    this.link.send('control', encodeControl({ v: 1, type: 'table-log-action', action }));
     return true;
   }
 
@@ -265,7 +284,10 @@ export class PlayerSession {
   /** Sends one of this player's tool calls for the scene they have, at its place in their run; false when it cannot go. */
   sendToolEvent(seq: number, ev: ToolEvent): boolean {
     const scene = this.inbox.scene;
-    if (this.finished || this.state.status !== 'admitted' || !this.link || !scene) return false;
+    if (this.finished || this.state.status !== 'admitted' || !this.link || !scene) {
+      console.info('[e2e-link] sendToolEvent REFUSED: finished', this.finished, 'status', this.state.status, 'link', !!this.link, 'scene', !!scene);
+      return false;
+    }
     this.link.send('control', encodeControl({ v: 1, type: 'tool-event', sceneId: scene.sceneId, seq, ev }));
     return true;
   }
@@ -364,6 +386,8 @@ export class PlayerSession {
         {
           const color = this.options.color?.() ?? null;
           if (color) link.send('control', encodeControl({ v: 1, type: 'player-color', color }));
+          const cachedKeys = loadTokenKeys(this.options.hostId);
+          if (cachedKeys.length > 0) link.send('control', encodeControl({ v: 1, type: 'token-claim', keys: cachedKeys }));
         }
         if (this.assetLink !== link) {
           // A repeated admission on the same link must not start the handler over.
@@ -388,13 +412,19 @@ export class PlayerSession {
         link.close();
         break;
       case 'token-control':
-        this.setControlled(message.tokenIds);
+        this.setControlled(message.tokenIds, message.sightIds ?? message.tokenIds, message.permissions);
+        break;
+      case 'token-keys':
+        saveTokenKeys(this.options.hostId, message.keys);
         break;
       case 'token-move-refused':
         this.options.onMoveRefused?.(message.tokenId);
         break;
       case 'dice-log':
         this.options.onDiceLog?.(message.entries, message.replay);
+        break;
+      case 'table-log':
+        this.options.onTableLog?.(message.payload);
         break;
       case 'token-sheets':
         this.options.onSheets?.(message.entries);
@@ -441,6 +471,7 @@ export class PlayerSession {
           this.options.onToolEvent?.({
             from: message.from, sceneId: message.sceneId, seq: message.seq, ev: message.ev,
             ...(message.color ? { color: message.color } : {}),
+            ...(message.tier ? { tier: message.tier } : {}),
           });
         }
         break;
@@ -491,15 +522,15 @@ export class PlayerSession {
     this.options.onBoardExtras?.(whole);
   }
 
-  /** The link closed or could not be made: retry if we were in, else stop. */
+  /** The link closed or could not be made: retry if we were in (or are resuming), else stop. */
   private dropped(): void {
     if (this.finished) return;
-    if (!this.wasAdmitted) {
+    if (!this.wasAdmitted && !this.options.resume) {
       this.finish('lost', 'unreachable');
       return;
     }
     if (this.attempt === 0) this.droppedAt = Date.now();
-    if (Date.now() - this.droppedAt >= RECONNECT_GIVE_UP_MS) {
+    if (Date.now() - this.droppedAt >= (this.options.resume ? RESUME_GIVE_UP_MS : RECONNECT_GIVE_UP_MS)) {
       this.finish('lost', 'connection-lost');
       return;
     }
@@ -526,11 +557,30 @@ export class PlayerSession {
     this.options.share?.disconnected();
   }
 
+  /** Sends a player-initiated edit to a token with `edit` permission on the active scene. */
+  sendTokenEdit(tokenId: string, changes: Extract<ControlMessage, { type: 'token-edit' }>['changes']): boolean {
+    const sceneId = this.inbox.scene?.sceneId;
+    if (!this.link || this.state.status !== 'admitted' || !sceneId || this.paused) return false;
+    this.link.send('control', encodeControl({ v: 1, type: 'token-edit', sceneId, tokenId, changes }));
+    return true;
+  }
+
   /** Keeps the GM's list; an empty list after an empty one tells nobody. */
-  private setControlled(tokenIds: readonly string[]): void {
-    if (tokenIds.length === 0 && this.controlled.length === 0) return;
+  private setControlled(
+    tokenIds: readonly string[],
+    sightIds: readonly string[] = tokenIds,
+    permissions: Readonly<Record<string, number>> = {},
+  ): void {
+    const sameMove = tokenIds.length === this.controlled.length && tokenIds.every((id, i) => id === this.controlled[i]);
+    const sameSight = sightIds.length === this.sightIds.length && sightIds.every((id, i) => id === this.sightIds[i]);
+    const keysA = Object.keys(this.permissions);
+    const keysB = Object.keys(permissions);
+    const samePerms = keysA.length === keysB.length && keysB.every((k) => this.permissions[k] === permissions[k]);
+    if (sameMove && sameSight && samePerms) return;
     this.controlled = tokenIds;
-    this.options.onControl?.(tokenIds);
+    this.sightIds = sightIds;
+    this.permissions = permissions;
+    this.options.onControl?.(tokenIds, sightIds, permissions);
   }
 
   private update(partial: Partial<PlayerSessionState>): void {

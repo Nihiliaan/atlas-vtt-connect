@@ -28,7 +28,7 @@ export interface MarksRelayOptions {
   /** Each player's scene, and the one the GM's view shows: events of any other are dropped. */
   projection: Pick<SlotProjection, 'slotOf' | 'audience' | 'shownSlot' | 'shownSnapshot' | 'onSlotChange'>;
   /** The GM's own tool calls heard in its view, and other people's put into it (`MeasuresApi`). */
-  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'create' | 'removeById' | 'createDrawing' | 'updateById' | 'idOfContent'>;
+  measures: Pick<MeasuresApi, 'onLocal' | 'apply' | 'interrupt' | 'create' | 'removeById' | 'createDrawing' | 'createText' | 'updateAnnotations' | 'removeAnnotations' | 'updateById' | 'idOfContent' | 'setAudience'>;
   /** The GM's colour in Atlas, read for every message so a change applies from the next one. */
   gmColor?: () => string;
 }
@@ -93,7 +93,7 @@ export class MarksRelay implements SessionHandler {
     if (ev.action === 'clear') return;
     if (ev.tool === 'measure' && ev.action === 'keep') {
       const key = `${playerId}:${ev.series}`;
-      // v4: a keep re-told under a series already booked is an edit of that entity, told whole.
+      // v4: global entity id — a keep re-told under a booked series updates the same entity.
       const known = this.booked.get(key);
       if (known !== undefined) {
         this.options.measures.updateById?.(slot.tab.viewId, known, ev.measure, color);
@@ -113,7 +113,7 @@ export class MarksRelay implements SessionHandler {
     }
     if (ev.tool === 'measure' && ev.action === 'remove') {
       const key = `${playerId}:${ev.series}`;
-      const id = this.booked.get(key);
+      const id = this.booked.get(key) ?? ev.id;
       if (id !== undefined) {
         this.booked.delete(key);
         this.options.measures.removeById(slot.tab.viewId, id);
@@ -123,6 +123,18 @@ export class MarksRelay implements SessionHandler {
     if (ev.tool === 'draw' && ev.action === 'keep') {
       const id = this.options.measures.createDrawing?.(slot.tab.viewId, playerId, ev.drawing) ?? null;
       if (id !== null) this.booked.set(`${playerId}:${ev.series}`, id);
+      return;
+    }
+    if (ev.tool === 'draw' && ev.action === 'keep-text') {
+      this.options.measures.createText?.(slot.tab.viewId, playerId, ev.text);
+      return;
+    }
+    if (ev.tool === 'draw' && ev.action === 'update') {
+      this.options.measures.updateAnnotations?.(slot.tab.viewId, playerId, ev.ids, ev.changes, ev.places);
+      return;
+    }
+    if (ev.tool === 'draw' && ev.action === 'remove') {
+      this.options.measures.removeAnnotations?.(slot.tab.viewId, playerId, ev.ids);
       return;
     }
     for (const target of this.options.projection.audience(slot.sceneId)) {
@@ -160,11 +172,19 @@ export class MarksRelay implements SessionHandler {
     }
   }
 
-  /** The window's events after `after`, to the one that asked, in their sender's colour. */
+  /** The window's events after `after`, to the one that asked, in their sender's colour — each
+   * stamped with what that reader may do with a keep (v4), and a hidden one told gone instead. */
   private serve(cache: Array<{ seq: number; ev: ToolEvent }>, from: string, after: number, to: string, sceneId: string): void {
     const color = from === GM_LASER_ID ? this.gmColor(this.order()) : this.colorOf(from);
     for (const { seq, ev } of cache) {
       if (seq <= after) continue;
+      const keep = 'tool' in ev && ev.tool === 'measure' && ev.action === 'keep' ? ev : null;
+      if (keep) {
+        const tier = this.tierOf(keep.measure.by ?? from, keep.measure.grants, to);
+        if (tier === 'hidden') { this.tellHiddenGone(to, sceneId, seq, keep, from); continue; }
+        this.options.session.send(to, { v: 1, type: 'tool-event', sceneId, seq, ev: keep, from, color, tier });
+        continue;
+      }
       this.options.session.send(to, { v: 1, type: 'tool-event', sceneId, seq, ev, from, color });
     }
   }
@@ -173,11 +193,23 @@ export class MarksRelay implements SessionHandler {
     this.letGo(player.playerId);
   }
 
-  /** The session's players changed: a removed player's marks go, and so does their rate window. */
+  /** The session's players changed: a removed player's marks go, their rate window with them, and
+   * the permission editor's audience is told who is at the table (v4). */
   playersChanged(players: readonly SessionPlayer[]): void {
     const known = new Set(players.map((player) => player.playerId));
     this.limit.retain(known);
     for (const playerId of [...this.runs.keys()]) if (!known.has(playerId)) this.letGo(playerId);
+    const shown = this.options.projection.shownSlot();
+    if (shown?.lastSent) this.pushAudience(shown.tab.viewId, players);
+  }
+
+  private pushAudience(viewId: ViewId, players: readonly SessionPlayer[] = this.options.session.getPlayers()): void {
+    try {
+      const seated = players.filter((player) => player.status !== 'pending');
+      this.options.measures.setAudience?.(viewId, seated.map((player) => ({ id: player.playerId, name: player.name })));
+    } catch (error) {
+      console.error('[Atlas VTT Connect] The permission audience could not be set:', error);
+    }
   }
 
   /** A player gone: their everything is told gone once, so every reader lets go of it. */
@@ -211,6 +243,7 @@ export class MarksRelay implements SessionHandler {
     if (!target) return;
     const stop = this.options.measures.onLocal(target.tab.viewId, (ev) => this.gmEvent(target.sceneId, ev));
     this.gm = { sceneId: target.sceneId, viewId: target.tab.viewId, stop };
+    this.pushAudience(target.tab.viewId);
   }
 
   private unfollow(): void {
@@ -218,6 +251,11 @@ export class MarksRelay implements SessionHandler {
     if (!gm) return;
     this.gm = null;
     gm.stop();
+    try {
+      this.options.measures.setAudience?.(gm.viewId, []);
+    } catch {
+      // View may already be closing.
+    }
   }
 
   private gmEvent(sceneId: string, ev: ToolEvent): void {
@@ -227,9 +265,33 @@ export class MarksRelay implements SessionHandler {
     this.gmCache.push({ seq, ev });
     if (this.gmCache.length > MARK_LIMITS.cachePerSender) this.gmCache.shift();
     const color = this.gmColor(this.order());
+    // v4: the maker of a GM-kept measurement may be a player (their keep became a scene fact) —
+    // their own echo is theirs to edit, and a grant may hide or write the entity per reader.
+    const keep = 'tool' in ev && ev.tool === 'measure' && ev.action === 'keep' ? ev : null;
     for (const playerId of this.options.projection.audience(sceneId)) {
+      if (keep) {
+        const tier = this.tierOf(keep.measure.by ?? GM_LASER_ID, keep.measure.grants, playerId);
+        if (tier === 'hidden') { this.tellHiddenGone(playerId, sceneId, seq, keep, GM_LASER_ID); continue; }
+        this.options.session.send(playerId, { v: 1, type: 'tool-event', sceneId, seq, ev: keep, from: GM_LASER_ID, color, tier });
+        continue;
+      }
       this.options.session.send(playerId, { v: 1, type: 'tool-event', sceneId, seq, ev, from: GM_LASER_ID, color });
     }
+  }
+
+  /** What `target` may do with a measurement its maker and grant table speak of (v4). */
+  private tierOf(maker: string, grants: Readonly<Record<string, 'hidden' | 'visible' | 'write' | 'owner'>> | undefined, target: string): 'owner' | 'write' | 'visible' | 'hidden' {
+    const told = grants?.[target];
+    if (told === 'hidden' || told === 'visible' || told === 'write' || told === 'owner') return told;
+    return target === maker ? 'owner' : 'visible';
+  }
+
+  /** A grant that hides a measurement tells the reader it is gone: their mirror is let go (harmless
+   * where none was told), and nothing further is sent until a grant shows it again. */
+  private tellHiddenGone(target: string, sceneId: string, seq: number, ev: ToolEvent & { tool: 'measure' }, from: string): void {
+    if (ev.action !== 'keep' && ev.action !== 'remove') return;
+    const told: ToolEvent = { tool: 'measure', action: 'remove', series: ev.series, ...(ev.action === 'keep' && { id: ev.measure.id }) };
+    this.options.session.send(target, { v: 1, type: 'tool-event', sceneId, seq, ev: told, from });
   }
 
   private colorOf(playerId: string): string {

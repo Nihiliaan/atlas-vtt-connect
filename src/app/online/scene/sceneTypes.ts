@@ -225,6 +225,8 @@ export interface PlayerText {
   italic: boolean;
   rotation: number;
   scale: number;
+  by?: string;
+  grants?: Record<string, 'hidden' | 'visible' | 'write' | 'owner'>;
 }
 
 export const PLAYER_DRAWING_TYPES = ['pen', 'eraser', 'line', 'rectangle', 'circle', 'icon'] as const;
@@ -238,6 +240,8 @@ export interface PlayerDrawing {
   width: number;
   opacity: number;
   icon: string | null;
+  by?: string;
+  grants?: Record<string, 'hidden' | 'visible' | 'write' | 'owner'>;
 }
 
 export const PLAYER_WIDGET_TYPES = ['counter', 'clock', 'timer'] as const;
