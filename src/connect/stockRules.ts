@@ -11,12 +11,20 @@
  * Dice rules read first from the dice tool of a view showing the map (`getToolController().getDiceTool().getDiceRules()`:
  * the dice set Atlas's own toolbar rolls there), else the collection's stored `dice`, else the defaults.
  *
+ * Movement (Atlas 0.15) reads first from the drag ruler of a view showing the map (`getTokenRenderer().dragRuler.movement`:
+ * the rules with the game system's applied, and each token's speed as Atlas reads it, statblocks too), else the
+ * collection's stored `movement` (a token's own speed, else the rules' for a token without a statblock).
+ *
  * Everything read is checked and copied: a stock Atlas's objects are its own, never handed on.
  */
 import type { CollectionGridDefaults, ConditionDefinition, DiceRules, InitiativeRules, MapRules, ResourceDefinition } from '@atlas-vtt/api-types';
-import { resolveMeasurementSettings } from '@atlas-vtt/shared/grid';
+import {
+  isMovementSpeed, NO_MOVEMENT_RULES, parseMovementRules, readUnitName, resolveMeasurementSettings, type CollectionGridDefaults as AtlasGridDefaults,
+  type MovementRules,
+} from '../../packages/atlas-shared/src/index';
 import { isDieType } from '@atlas-vtt/shared/rules';
 import { isBuiltInSide, readRuleSides, type RuleSide } from '../app/online/scene/initiativeSides';
+import { libraryTokenOf, type LibraryToken, type PlacedToken } from './stockParty/partyLinks';
 
 /** A map view as the rules read it. */
 export interface RulesView {
@@ -61,6 +69,8 @@ function readResource(value: unknown): ResourceDefinition | null {
     visibleToPlayers: value.visibleToPlayers === true,
   };
   if (value.defeatedWhenSpent === true) resource.defeatedWhenSpent = true;
+  // Atlas 0.20: players see it only on one side's tokens (kept beside `visibleToPlayers: false`).
+  if (value.visibleOnSide === 'players' || value.visibleOnSide === 'opponents') resource.visibleOnSide = value.visibleOnSide;
   if (typeof value.slot === 'number' && Number.isInteger(value.slot) && value.slot >= 0 && value.slot < MAX_RESOURCES) resource.slot = value.slot;
   return Object.freeze(resource) as unknown as ResourceDefinition;
 }
@@ -100,7 +110,7 @@ const isPlainSides = (sides: readonly RuleSide[]): boolean => sides.length === 2
 
 const UNIT_TYPES: readonly unknown[] = ['feet', 'yards', 'meters', 'units', 'custom'];
 const MEASUREMENT_MODES: readonly unknown[] = ['metric', 'abstract'];
-const DIAGONAL_RULES: readonly unknown[] = ['equidistant', 'alternating', 'euclidean'];
+const DIAGONAL_RULES: readonly unknown[] = ['equidistant', 'alternating', 'euclidean', 'manhattan'];
 const MAX_RANGE_BANDS = 12;
 const MAX_BAND_NAME = 40;
 /** The most a distance per square may be: far past any game, short of anything that overflows a label. */
@@ -111,7 +121,8 @@ const isPositive = (value: unknown, max: number): value is number => typeof valu
  * A collection's measurement rules (`gridDefaults`: the unit, the distance per square, metric or range bands, the
  * diagonal rule, the cone angle), checked field by field as Atlas reads them: null where the unit, the distance or the
  * mode is not one it knows (the map's own grid then decides, as Atlas does for a map outside a collection). A diagonal
- * rule or cone angle it cannot read is left unset, which means `equidistant` and 90 degrees.
+ * rule or cone angle it cannot read is left unset, which means `equidistant` and 90 degrees. The name of a custom unit
+ * (Atlas 0.15, "mi") is kept as Atlas reads it (`readUnitName`): trimmed, and dropped when empty or too long.
  */
 function readGridDefaults(value: unknown): CollectionGridDefaults | null {
   if (!isObject(value) || !UNIT_TYPES.includes(value.unitType) || !MEASUREMENT_MODES.includes(value.measurementMode) || !isPositive(value.unitDistance, MAX_UNIT_DISTANCE)) return null;
@@ -119,8 +130,11 @@ function readGridDefaults(value: unknown): CollectionGridDefaults | null {
     ? value.abstractRangeBands.flatMap((band: unknown) => (isObject(band) && typeof band.name === 'string' && isPositive(band.maxSquares, MAX_UNIT_DISTANCE)
       ? [{ name: band.name.slice(0, MAX_BAND_NAME), maxSquares: band.maxSquares }] : [])).slice(0, MAX_RANGE_BANDS)
     : [];
+  const unitName = value.unitType === 'custom' ? readUnitName(value.unitName) : undefined;
+  // The extension API's type is older than Atlas 0.15: it knows neither `manhattan` nor `unitName`, which are kept all the same.
   return Object.freeze({
     unitType: value.unitType as CollectionGridDefaults['unitType'],
+    ...(unitName !== undefined ? { unitName } : {}),
     unitDistance: value.unitDistance,
     measurementMode: value.measurementMode as CollectionGridDefaults['measurementMode'],
     ...(bands.length > 0 ? { abstractRangeBands: Object.freeze(bands) as unknown as NonNullable<CollectionGridDefaults['abstractRangeBands']> } : {}),
@@ -176,11 +190,15 @@ function toolDice(view: RulesView): unknown {
   return call(call(call(view.serviceManager, 'getToolController'), 'getDiceTool'), 'getDiceRules');
 }
 
+/** A view's token renderer, unchecked beyond being an object. */
+function tokenRendererOf(view: RulesView): Rec | null {
+  const tokens = call(call(call(view.serviceManager, 'getRendererService'), 'getRenderer'), 'getTokenRenderer');
+  return isObject(tokens) ? tokens : null;
+}
+
 /** The collection sync of a view's token renderer: Atlas's own resources and conditions for the map it shows. */
 function collectionSyncOf(view: RulesView): Rec | null {
-  const renderer = call(call(view.serviceManager, 'getRendererService'), 'getRenderer');
-  const tokens = call(renderer, 'getTokenRenderer');
-  const sync = isObject(tokens) ? tokens.collectionSync : undefined;
+  const sync = tokenRendererOf(view)?.collectionSync;
   return isObject(sync) ? sync : null;
 }
 
@@ -196,8 +214,11 @@ function storedSettings(views: readonly RulesView[], mapPath: string): { collect
   return null;
 }
 
-/** `rules.forMap` for a stock Atlas: `defaults` with what the map's collection says over them. */
-export function stockMapRules(views: readonly RulesView[], mapPath: string | null, defaults: MapRules): MapRules {
+/**
+ * `rules.forMap` for a stock Atlas: `defaults` with what the map's collection says over them. A collection that stores no
+ * initiative rules of its own follows the game system preset it was set from (`presetInitiative`, by preset id), as Atlas does.
+ */
+export function stockMapRules(views: readonly RulesView[], mapPath: string | null, defaults: MapRules, presetInitiative?: (presetId: unknown) => unknown): MapRules {
   if (!mapPath) return defaults;
   const stored = storedSettings(views, mapPath);
   const showing = views.find((view) => view.mapPath() === mapPath);
@@ -206,7 +227,7 @@ export function stockMapRules(views: readonly RulesView[], mapPath: string | nul
     ?? (stored ? readList(stored.settings.resources, readResource, MAX_RESOURCES) ?? Object.freeze([HP_RESOURCE]) : null);
   const conditions = (sync ? readList(call(sync, 'conditions'), readCondition, MAX_CONDITIONS) : null)
     ?? (stored ? readList(stored.settings.conditions, readCondition, MAX_CONDITIONS) : null);
-  const initiative = stored ? readInitiative(stored.settings.initiative) : null;
+  const initiative = stored ? readInitiative(stored.settings.initiative) ?? readInitiative(presetInitiative?.(stored.settings.systemPresetId)) : null;
   // A dice set the tool cannot give a default roll for (mixed dice) takes the collection's stored one before the defaults.
   const storedDice = stored ? readDice(stored.settings.dice, defaults.dice) : null;
   const dice = (showing ? readDice(toolDice(showing), storedDice ?? defaults.dice) : null) ?? storedDice;
@@ -218,11 +239,90 @@ export function stockMapRules(views: readonly RulesView[], mapPath: string | nul
     collectionId: stored?.collectionId ?? null,
     ...(gridDefaults ? {
       gridDefaults,
-      measurement: Object.freeze({ ...resolveMeasurementSettings(gridDefaults, null), coneAngle: gridDefaults.coneAngle ?? defaults.measurement.coneAngle }),
+      measurement: Object.freeze({ ...resolveMeasurementSettings(gridDefaults as unknown as AtlasGridDefaults, null), coneAngle: gridDefaults.coneAngle ?? defaults.measurement.coneAngle }) as unknown as MapRules['measurement'],
     } : {}),
     resources: resources ?? defaults.resources,
     conditions: conditions ?? defaults.conditions,
     initiative: initiative ?? defaults.initiative,
     dice: dice ?? defaults.dice,
+  });
+}
+
+/**
+ * A map's movement as Connect reads it: the rules, each token's speed in game units (null without one), and whether a
+ * token is one of the players' characters as Atlas knows them (placed from a library token marked a player character).
+ */
+export interface MapMovement {
+  readonly rules: MovementRules;
+  speedOf(token: unknown): number | null;
+  isPlayers(token: unknown): boolean;
+}
+
+/**
+ * Whether a placed token is a player character, by Atlas's rule (`characters/playerCharacters.ts`): the library token it
+ * was placed from (its `assetId`, else its art) is marked `playerCharacter`. The library is Atlas's running asset index.
+ * A campaign's given tokens are not read (no campaign is checked in this phase).
+ */
+function playerCharacterOf(views: readonly RulesView[]): (token: unknown) => boolean {
+  let library: readonly LibraryToken[] | null = null;
+  const read = (): readonly LibraryToken[] => {
+    if (library) return library;
+    for (const view of views) {
+      const assets = call(call(view.serviceManager, 'getAssetService'), 'loadedTokenAssets');
+      if (Array.isArray(assets)) {
+        library = assets.filter((asset): asset is LibraryToken => isObject(asset) && typeof asset.id === 'string' && typeof asset.imagePath === 'string');
+        return library;
+      }
+    }
+    library = [];
+    return library;
+  };
+  return (token) => {
+    if (!isObject(token)) return false;
+    const placed: PlacedToken = {
+      ...(typeof token.assetId === 'string' ? { assetId: token.assetId } : {}),
+      ...(typeof token.imagePath === 'string' ? { imagePath: token.imagePath } : {}),
+    };
+    return libraryTokenOf(placed, read())?.playerCharacter === true;
+  };
+}
+
+/** A speed as Atlas allows one: above 0, no more than `MAX_MOVEMENT_SPEED`. */
+const speedOrNull = (value: unknown): number | null => (isMovementSpeed(value) && Number.isFinite(value) ? value : null);
+
+/**
+ * The movement of the map at `mapPath` (Atlas 0.15): from Atlas's own drag ruler where a view shows it, else the
+ * collection's stored rules; null where neither says anything (no view, no index, a map outside every collection).
+ * Rules are read with Atlas's `parseMovementRules`, so what Atlas drops is dropped here.
+ */
+export function stockMovement(views: readonly RulesView[], mapPath: string | null): MapMovement | null {
+  if (!mapPath) return null;
+  const showing = views.find((view) => view.mapPath() === mapPath);
+  const ruler = showing ? tokenRendererOf(showing)?.dragRuler : undefined;
+  const movement = isObject(ruler) ? ruler.movement : undefined;
+  if (isObject(movement)) {
+    const rules = parseMovementRules(call(movement, 'rules'));
+    // A statblock's speed is known once Atlas read it: it is asked for first (`prepare`), as Atlas's canvas does on a
+    // press; until the read is done the token moves without steps, and the next projection has it.
+    if (rules) {
+      return Object.freeze({
+        rules,
+        speedOf: (token: unknown) => { call(movement, 'prepare', [token]); return speedOrNull(call(movement, 'speedOf', token)); },
+        isPlayers: playerCharacterOf(views),
+      });
+    }
+  }
+  const stored = storedSettings(views, mapPath);
+  if (!stored) return null;
+  const rules = parseMovementRules(stored.settings.movement) ?? NO_MOVEMENT_RULES;
+  return Object.freeze({
+    rules,
+    isPlayers: playerCharacterOf(views),
+    // Without the view, Atlas's statblock index is not asked: a linked statblock's speed is unknown, so it moves without steps.
+    speedOf: (token: unknown) => {
+      const own = isObject(token) ? speedOrNull(token.speed) : null;
+      if (own !== null) return own;
+      return isObject(token) && typeof token.statblockPath === 'string' && token.statblockPath !== '' ? null : rules.speed ?? null;
+    },
   });
 }

@@ -7,7 +7,8 @@ import { AssetServer } from '../../../src/app/online/assets/AssetServer';
 import { isBoardExtras } from '../../../src/app/online/scene/boardValidation';
 import { boardAssetIds } from '../../../src/app/online/assets/assetIds';
 import { BOARD_CAMERA_INTERVAL_MS, BoardSender, boardParts } from '../../../src/app/online/scene/BoardSender';
-import { BOARD_LAYER_LIMITS, BOARD_WATER_LIMITS } from '../../../src/app/online/scene/boardTypes';
+import { mergeBoardExtras } from '../../../src/app/online/scene/cutsceneExtrasInbox';
+import { BOARD_LAYER_LIMITS, BOARD_SHAPE_LIMITS, BOARD_WATER_LIMITS } from '../../../src/app/online/scene/boardTypes';
 import { SceneHub } from '../../../src/app/online/scene/SceneHub';
 import type { BoardSource, BoardPose } from '../../../src/app/online/scene/sceneSources';
 import type { BoardLook } from '../../../src/app/online/scene/sceneContracts';
@@ -22,7 +23,7 @@ import type { OfferedDiceRules } from '../../../src/app/online/tools/toolMessage
 
 const LOOK: BoardLook = {
   wallHeight: () => null, wallMaterial: () => null, doorProp: () => null, lightHeight: () => null,
-  fogHeight: 1, wallThickness: null, ambient: null, props: [], materials: [],
+  fogHeight: 1, wallThickness: null, props: [], materials: [],
 };
 
 function fakeBoard(available = true) {
@@ -223,13 +224,45 @@ const ID = { glb1: 'A'.repeat(43), glb2: 'B'.repeat(43), tex1: 'C'.repeat(43), t
 describe('board assets', () => {
   it('a board\'s files are its materials\' maps, door props and props, each once', () => {
     const ids = boardAssetIds({
-      sceneId: 's', lights: [], ambient: null, fogHeight: null, wallThickness: null, lighting: { enabled: false, ambient: 1, ambientColor: null },
+      sceneId: 's', lights: [], fogHeight: null, wallThickness: null, lighting: { enabled: false, ambient: 1, ambientColor: null },
       walls: [{ id: 'd', type: 'door', p1: { x: 0, y: 0 }, p2: { x: 1, y: 0 }, height: null, material: 'm1', door: { open: false, swing: 'left', prop: ID.glb1 } }],
       props: [{ id: 'p', asset: ID.glb2, x: 0, y: 0, scale: 1, turn: 0 }, { id: 'q', asset: ID.glb1, x: 0, y: 0, scale: 1, turn: 0 }],
       materials: [{ id: 'm1', scale: 1, maps: { color: ID.tex1, normal: ID.tex2 } }],
     });
     expect(ids.sort()).toEqual([ID.glb1, ID.glb2, ID.tex1, ID.tex2].sort());
     expect(boardAssetIds(null)).toEqual([]);
+  });
+
+  it("a painted background's three pictures are the board's files too", () => {
+    const ground = {
+      mode: 'painted' as const, noise: 'flat', strength: 0, fog: 0, margin: 0, tile: 1,
+      water: { kind: 'calm', amount: 0, direction: 0, tint: '#fff', clarity: 1 },
+      painted: {
+        terrain: ID.tex1, material: ID.tex2, height: ID.glb1, materials: [],
+        settings: { patterns: [], height: { low: 0, high: 1 }, liquids: {} as never },
+      },
+    };
+    const ids = boardAssetIds({
+      sceneId: 's', lights: [], fogHeight: null, wallThickness: null, lighting: { enabled: false, ambient: 1, ambientColor: null },
+      walls: [], props: [], materials: [], ground,
+    } as never);
+    expect(ids.sort()).toEqual([ID.tex1, ID.tex2, ID.glb1].sort());
+  });
+
+  it("a painted background's props picture and its brushes' models are the board's files too", () => {
+    const ground = {
+      mode: 'painted' as const, noise: 'flat', strength: 0, fog: 0, margin: 0, tile: 1,
+      water: { kind: 'calm', amount: 0, direction: 0, tint: '#fff', clarity: 1 },
+      painted: {
+        terrain: ID.tex1, material: ID.tex1, height: ID.tex1, materials: [], props: ID.tex2,
+        settings: { patterns: [], height: { low: 0, high: 1 }, liquids: {} as never, props: [{ name: 'Pines', props: [ID.glb1, ID.glb2, 'nope'], density: 1, scale: 1 }] },
+      },
+    };
+    const ids = boardAssetIds({
+      sceneId: 's', lights: [], fogHeight: null, wallThickness: null, lighting: { enabled: false, ambient: 1, ambientColor: null },
+      walls: [], props: [], materials: [], ground,
+    } as never);
+    expect(ids.sort()).toEqual([ID.tex1, ID.tex2, ID.glb1, ID.glb2].sort());
   });
 
   it('a player may fetch the files of its scene\'s board, as of its scene\'s images', () => {
@@ -299,6 +332,28 @@ describe('board layers', () => {
     const text = encodeControl({ v: 1, type: 'board-extras', seq: 1, part: 0, parts: parts.length, extras: parts[0]! });
     expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(MAX_CONTROL_MESSAGE_BYTES);
     expect(decodeControl(text).kind).toBe('message');
+  });
+
+  it('shapes fill the parts after the props and are joined again whole; the ground rides on the first part; each part fits one message', () => {
+    // As much as a scene sends (`BOARD_SHAPE_LIMITS.bytes`), behind more walls than one part holds.
+    const shapes = Array.from({ length: 75 }, (_, i) => ({ id: `shape-${i}`, outline: Array.from({ length: 150 }, (_, k) => (k % 3 === 2 ? 1.25 : 1000.25 + k + i)), material: 'M'.repeat(43) }));
+    expect(JSON.stringify(shapes).length).toBeLessThan(BOARD_SHAPE_LIMITS.bytes);
+    const walls = Array.from({ length: 1400 }, (_, i) => ({ id: `wall-${i.toString(36)}-${'x'.repeat(30)}`, type: 'solid' as const, p1: { x: 1234.5678901234 + i, y: 987.6543210987 }, p2: { x: 1304.5678901234 + i, y: 987.6543210987 }, height: 2.5, material: 'M'.repeat(43) }));
+    const ground = { mode: 'horizon' as const, noise: 'rolling', strength: 0.5, fog: 40, margin: 10, tile: 2, water: { kind: 'ripples', amount: 0.5, direction: 90, tint: '#2d6b78', clarity: 0.6 } };
+    const water = { mask: { width: 2048, height: 2048, data: 'A'.repeat(BOARD_WATER_LIMITS.scene) } };
+    const parts = boardParts({ ...base, walls, shapes, ground, water });
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts[0]!.ground).toEqual(ground);
+    for (const part of parts.slice(1)) expect(part).not.toHaveProperty('ground');
+    for (const [index, part] of parts.entries()) {
+      expect(isBoardExtras(part), `part ${index}`).toBe(true);
+      const text = encodeControl({ v: 1, type: 'board-extras', seq: 1, part: index, parts: parts.length, extras: part });
+      expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(MAX_CONTROL_MESSAGE_BYTES);
+    }
+    const [first, ...rest] = parts;
+    expect(parts[0]!.shapes ?? []).toHaveLength(0);
+    expect(mergeBoardExtras(first!, rest).shapes).toEqual(shapes);
+    expect(boardParts(base)[0]).not.toHaveProperty('shapes');
   });
 
   it('extras without layers are valid and have no layers key', () => {

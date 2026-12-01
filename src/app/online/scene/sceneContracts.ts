@@ -1,5 +1,5 @@
 /** The shapes the scene, asset and control code share with the session side (`AssetRegistry`, `sceneSources`). */
-import type { BoardWater } from './boardTypes';
+import type { BoardCutscene, BoardWater } from './boardTypes';
 import type { AssetMime } from '../assets/assetIds';
 import type { SessionHandler, SessionPlayer } from '../GmSession';
 import type { ControlMessage } from '../protocol';
@@ -46,6 +46,17 @@ export interface AssetIds {
   videoIdFor?(path: string | null | undefined): string | null;
 }
 
+/**
+ * A cutscene as Tabletop publishes it (`api.cutscene`): what goes to players, and, on the GM's side only, the vault map
+ * each run-local key stands for. The paths never leave the GM's machine.
+ */
+export interface GmCutscene {
+  cutscene: BoardCutscene;
+  maps: Readonly<Record<string, string>>;
+  /** The level of its map a key stands for (Atlas levels), for the keys that name one; a key without one is the floor Atlas shows. Never sent to players. */
+  levels?: Readonly<Record<string, string>>;
+}
+
 /** What the scene handlers need of the session: register a handler, send to a player, list the players. */
 export interface SceneSession {
   use(handler: SessionHandler): () => void;
@@ -62,7 +73,8 @@ export interface BoardLayerLook {
   elevation: number;
   stands: { x: number; y: number; turn: number };
   image: string;
-  grid: { size: number; offsetX: number; offsetY: number };
+  /** Where its grid lies; `mapStretch`: how Atlas fitted the level's image to the scene's grid (its stretch's factors times its scale, a turn of a few degrees, an offset), absent for an image that fills the scene's frame. */
+  grid: { size: number; offsetX: number; offsetY: number; mapStretch?: { x: number; y: number; rotation?: number; offset?: { x: number; y: number } } };
   walls: ReadonlyArray<{
     id: string; type: 'solid' | 'door' | 'secret-door'; p1: { x: number; y: number }; p2: { x: number; y: number }; closed: boolean;
     direction: 'left' | 'right' | null; blocks: 'sight' | 'light' | 'movement' | null; limited: boolean; chain: string | null;
@@ -75,6 +87,8 @@ export interface BoardLayerLook {
   lights: ReadonlyArray<{
     id: string; x: number; y: number; height: number | null; bright: number; dim: number; color: string; intensity: number;
     animation: string | null; angle: number | null; rotation: number; darkness: boolean; activeBelowAmbient: number | null;
+    /** A surface light's outline (lava, acid). */
+    area?: ReadonlyArray<{ x: number; y: number }>;
   }>;
   props: ReadonlyArray<{ id: string; path: string; x: number; y: number; scale: number; turn: number; solid?: boolean; lift?: number }>;
   materials: ReadonlyArray<{ id: string; scale: number; maps: Record<string, string>; tuning?: { relief: number; occlusion: number; shine: number; depth: number; displace: number; outward: number } }>;
@@ -82,6 +96,33 @@ export interface BoardLayerLook {
   wallThickness: number | null;
   /** The layer's painted water; absent from an older Tabletop. */
   water?: BoardWater;
+  /** The layer's raised shapes (material folders are ids of `materials`); absent for none, or from an older Tabletop. */
+  shapes?: ReadonlyArray<BoardShapeLook>;
+}
+
+/** A raised shape as Tabletop hands it: corners in map pixels with heights in grid squares; materials by their vault folder (ids of the look's `materials`). */
+export interface BoardShapeLook {
+  readonly id: string;
+  readonly outline: ReadonlyArray<{ x: number; y: number; h: number }>;
+  readonly inner: ReadonlyArray<{ x: number; y: number; h: number }>;
+  readonly material?: string;
+  readonly sides?: true | string;
+}
+
+/** The ground round a map as Tabletop hands it (its Ground panel); the material by its vault folder (an id of the look's `materials`). */
+export interface BoardGroundLook {
+  readonly mode: 'board' | 'horizon' | 'water' | 'lava' | 'acid' | 'painted';
+  readonly material?: string;
+  readonly noise: string;
+  readonly strength: number;
+  readonly fog: number;
+  readonly margin: number;
+  readonly tile: number;
+  readonly water: { kind: string; amount: number; direction: number; tint: string; clarity: number };
+  readonly lava?: { kind: string; amount: number; direction: number; tint: string; clarity: number; style?: string };
+  readonly acid?: { kind: string; amount: number; direction: number; tint: string; clarity: number };
+  /** The painted background of the `painted` mode: vault paths of its three pictures, its settings as saved, and its material folder by slot ('' for none). */
+  readonly painted?: { terrain: string; material: string; height: string; settings: unknown; materials: string[]; /** The props picture's path; absent from an older Tabletop. */ props?: string };
 }
 
 export interface BoardLook {
@@ -97,13 +138,14 @@ export interface BoardLook {
   lightHeight(id: string): number | null;
   readonly fogHeight: number | null;
   readonly wallThickness: number | null;
-  readonly ambient: number | null;
-  /** The colour the GM tinted the board's daylight; absent from an older Tabletop. */
-  readonly tint?: string | null;
   /** The scenes stacked with the map; absent from an older Tabletop, or when the GM does not share them. */
   readonly layers?: ReadonlyArray<BoardLayerLook>;
   /** The map's painted water and its motion; absent for none, or from an older Tabletop. */
   readonly water?: BoardWater;
+  /** The raised shapes on the level shown; absent for none, or from an older Tabletop. */
+  readonly shapes?: ReadonlyArray<BoardShapeLook>;
+  /** The ground round the map; absent from an older Tabletop. */
+  readonly ground?: BoardGroundLook;
   /** How the GM draws the scenes stacked above (Upper layers); absent from an older Tabletop. */
   readonly layerLook?: 'solid' | 'faded' | 'transparent';
   /** Where the marker sheets lie on the players' table, placed on this map (`tools/arTable.ts`); absent for none, or from an older Tabletop. */

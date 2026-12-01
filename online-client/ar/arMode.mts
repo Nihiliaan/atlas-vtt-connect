@@ -24,7 +24,7 @@ import type { AugmentedView, RoomPlace } from '../../src/app/online/obsidian/pla
 import { readArSettings, saveArSettings, SQUARES_MM, type ArSettings, type Tracking } from './arPrefs.mts';
 import { keepFov, keptFov } from './calibrate.mts';
 import { CalibrationWizard } from './calibrationWizard.mts';
-import { CAMERA_LAG_MS, deviceRotation, SensorFusion } from './fusion.mts';
+import { CAMERA_LAG_MS, deviceRotation, ScreenTurn, SensorFusion } from './fusion.mts';
 import { MarkerLayout } from './markerLayout.mts';
 import { CARD_MM, CARD_PAGES, CARDS_PER_PAGE, groupOutline, MAT_MM, MAT_PAGES, markerCardsSvg, markerMatSvg, markerSheetSvg, MARKER_MM } from './markerSheet.mts';
 import { coverCrop, coverFrustum, intrinsicsFor, type Intrinsics } from './sheetPose.mts';
@@ -65,6 +65,8 @@ export interface ArModeOptions {
   tokens(): Array<{ id: string; name: string }>;
   /** Augmented reality ended (Leave, or the camera or session stopped). */
   onEnd(): void;
+  /** Room tracking could not restart after a cutscene and waits for another tap (Back to AR). */
+  onRoomSuspended?(): void;
   /** The player chose the other tracking in the menu (a tap: AR starts again with it there and then). */
   onSwitch?(tracking: Tracking): void;
   /** Tells the GM where the camera is (the eye on the GM's board); null when not tracking. False when it cannot go. */
@@ -282,9 +284,11 @@ export class ArMode {
   /** The gyroscope's readings, into the fusion. */
   private listenToMotion(): void {
     const win = this.doc.defaultView ?? window;
+    const turn = new ScreenTurn();
     const read = (event: DeviceOrientationEvent): void => {
       if (event.alpha === null || event.beta === null || event.gamma === null) return;
-      const screen = win.screen?.orientation?.angle ?? (win as unknown as { orientation?: number }).orientation ?? 0;
+      const reported = win.screen?.orientation?.angle ?? (win as unknown as { orientation?: number }).orientation ?? null;
+      const screen = turn.read(reported, win.innerHeight >= win.innerWidth, event.beta, event.gamma);
       this.fusion.orient(deviceRotation(event.alpha, event.beta, event.gamma, screen), performance.now());
     };
     win.addEventListener('deviceorientation', read);
@@ -577,6 +581,60 @@ export class ArMode {
 
   // ── Room tracking ───────────────────────────────────────────────────────────
 
+  /** Whether a room tracking session is running now. */
+  get roomActive(): boolean {
+    return !this.ended && this.session !== null;
+  }
+
+  /** Whether room tracking was stopped for a cutscene and waits for the player to start it again (`resumeRoom`). */
+  get roomSuspended(): boolean {
+    return !this.ended && this.suspended;
+  }
+
+  private suspended = false;
+
+  /**
+   * A cutscene's camera is not the room's: the session ends (the board draws plain), the place the player put the board is
+   * kept, and AR stays on. WebXR starts only from a tap, so `resumeRoom` waits for one. Nothing happens off room tracking.
+   */
+  suspendRoom(): void {
+    const session = this.session;
+    if (this.ended || !session) return;
+    this.suspended = true;
+    this.session = null;
+    this.hitSource?.cancel();
+    this.hitSource = null;
+    if (this.roomTimer) window.clearInterval(this.roomTimer);
+    this.roomTimer = 0;
+    this.options.board()?.stopRoomAr?.();
+    session.end().catch(() => undefined);
+    this.stopUi?.();
+    this.stopUi = null;
+    this.options.boardEl.classList.remove('is-room-ar');
+    this.options.overlay?.classList.remove('is-room-ar-overlay');
+    this.say('');
+  }
+
+  /** Starts room tracking again, inside a tap (`session` is its `requestSession`), with the board where it was put down. */
+  resumeRoom(session: Promise<unknown>): void {
+    if (this.ended || !this.suspended) { session.then((s) => (s as XrSessionLike).end(), () => undefined).catch(() => undefined); return; }
+    this.suspended = false;
+    // A new session has a room of its own (its origin is where the phone is now): the old place means nothing in it, so
+    // the player puts the board down again, as with Move the board.
+    this.placed = false;
+    this.preview = null;
+    this.resuming = true;
+    session.then((s) => this.beginRoom(s as XrSessionLike), (error: unknown) => {
+      console.warn('[Atlas VTT Connect] Room tracking could not restart:', error);
+      this.resuming = false;
+      this.suspended = true;
+      this.options.onRoomSuspended?.();
+    });
+  }
+
+  /** The session being started is the one after a cutscene: if it cannot start, room tracking waits for another tap. */
+  private resuming = false;
+
   private beginRoom(session: XrSessionLike): void {
     if (this.ended) { session.end().catch(() => undefined); return; }
     const board = this.options.board();
@@ -592,6 +650,8 @@ export class ArMode {
       return;
     }
     session.addEventListener('end', () => {
+      // Stopped by us for a cutscene: AR goes on.
+      if (this.session !== session) return;
       // Ended before the board was ever put down: room tracking did not work here; markers next time.
       if (!this.placed) this.change({ tracking: 'markers' });
       this.end();
@@ -613,6 +673,7 @@ export class ArMode {
     this.options.boardEl.classList.add('is-room-ar');
     board.startRoomAr(session, (frame, space) => this.roomFrame(frame as XrFrameLike, space)).then((started) => {
       if (!started) throw new Error('The board would not draw into the session');
+      this.resuming = false;
       this.say('Move the phone slowly over the table until the board shows on it, then tap to put it down.');
       return session.requestReferenceSpace('viewer');
     }).then((viewer) => session.requestHitTestSource?.({ space: viewer })).then((source) => {
@@ -620,6 +681,13 @@ export class ArMode {
       else this.say('This phone cannot find the table: tap AR settings, then Use printed markers.');
     }).catch((error: unknown) => {
       console.warn('[Atlas VTT Connect] Room tracking failed:', error);
+      if (this.resuming && this.session === session) {
+        // Back from a cutscene and the board would not draw into the new session: AR stays, waiting for another tap.
+        this.resuming = false;
+        this.suspendRoom();
+        this.options.onRoomSuspended?.();
+        return;
+      }
       session.end().catch(() => undefined);
     });
   }

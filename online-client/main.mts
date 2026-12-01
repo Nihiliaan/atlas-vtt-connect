@@ -16,7 +16,7 @@ import { loadLaserColor, loadLaserSize, saveLaserColor, saveLaserSize } from '..
 import { OwnRollThrows } from '../src/app/online/page/ownRollThrows';
 import { browserDomHost } from './dice3d/browserDomHost.mts';
 import { INCOMPLETE_LINK_TEXT, NAME_PROBLEM_TEXT, NO_CANVAS_TEXT, pageScreen, type PageScreen } from '../src/app/online/page/pageScreen';
-import type { PlayerSession, PlayerSessionState } from '../src/app/online/PlayerSession';
+import type { BoardDiceOffer, PlayerSession, PlayerSessionState } from '../src/app/online/PlayerSession';
 import { createJoinSession } from '../src/app/online/preview/joinSession';
 import { playerLines, widgetLines } from '../src/app/online/preview/sceneSummary';
 import { normalizePlayerName } from '../src/app/online/protocol';
@@ -32,9 +32,10 @@ import { fillList } from './fillList.mts';
 import { decodeImage } from './imageDecoder.mts';
 import { MapView, type MapViewOptions } from './mapView.mts';
 import { SceneSwitch } from './sceneSwitch.mts';
+import { CutsceneKeeper } from '../src/app/online/scene/cutsceneKeeper';
 import { BoardSceneView } from '../src/app/online/obsidian/BoardSceneView';
 import type { DecodedImage } from '../src/app/online/assets/AssetLoader';
-import type { AssetMime } from '../src/app/online/assets/assetIds';
+import { isVideoMime, type AssetMime } from '../src/app/online/assets/assetIds';
 import { Menu } from './menu.mts';
 import { PageToolbar } from './toolbar.mts';
 
@@ -70,6 +71,18 @@ const followButton = element<HTMLButtonElement>('follow-gm');
 const fitButton = element<HTMLButtonElement>('fit-map');
 /** Set once the player joins; until then a drop, a laser or a roll has nowhere to go. */
 let session: PlayerSession | null = null;
+/** A cutscene runs: the tools are locked. */
+let cutsceneLocked = false;
+/** Whether the 3D board died here last time even drawn its leanest (from the board's chunk, once it is loaded). */
+let boardDied: (() => boolean) | null = null;
+const boardNotice = element<HTMLElement>('board-notice');
+/** Says, for a while, why the map opened in 2D: the board closed this page last time. */
+function showBoardHeld(): void {
+  boardNotice.hidden = false;
+  window.setTimeout(() => { boardNotice.hidden = true; }, 10000);
+}
+/** Whether the GM takes dice thrown on the board, and its rules: the board's Roll dice (the one tool a cutscene leaves) throws and sends them. */
+let boardDice: BoardDiceOffer | null = null;
 // The lookup runs at draw time, in a later animation frame, so `loader` below is already set;
 // it asks the loader every time, so a released image is never drawn.
 const mapOptions = (): MapViewOptions => ({
@@ -103,13 +116,14 @@ const map: SceneSwitch | null = surface
   ? new SceneSwitch({
     // Through a token's eyes, Tabletop's spell toolbar takes the place of the page's.
     onSeeing: (seeing) => {
-      element('toolbar').hidden = seeing;
+      element('toolbar').hidden = seeing || cutsceneLocked;
       // Follow GM and Fit map move a camera the eyes do not use.
       element('view-buttons').style.display = seeing ? 'none' : '';
     },
     makeMap: () => new MapView(mapOptions()),
-    makeBoard: (factory, parent) => new BoardSceneView({
+    makeBoard: (factory, parent, over) => new BoardSceneView({
       parent, factory,
+      ...(over ? { onCutsceneOver: over } : {}),
       image: (id) => loader.image(id),
       imageUrl: (id) => urlOf(loader.image(id)),
       model: (id) => loader.model(id),
@@ -118,6 +132,8 @@ const map: SceneSwitch | null = surface
       sendPing: (x, y) => session?.sendPing(x, y) ?? false,
       sendTemplate: (change) => session?.sendTemplate(change) ?? false,
       sendSpell: (change) => session?.sendSpell(change) ?? false,
+      sendDiceResult: (result) => session?.sendDiceResult(result) ?? false,
+      diceRules: () => boardDice?.rules ?? null,
       onEyeChange: () => map?.eyesChanged(),
       requestNote: (pinId) => session?.sendNoteRequest(pinId) ?? false,
       onToolsChange: () => syncToolbar(),
@@ -132,12 +148,28 @@ const map: SceneSwitch | null = surface
       note: { panel: element('note-panel'), title: element('note-title'), body: element('note-body'), closeButton: element('note-close') },
       doc: document,
     }),
-    loadBoard: () => import('./tabletopBoard.mts').then((chunk) => chunk.webPlayerBoard()),
+    loadBoard: () => import('./tabletopBoard.mts').then((chunk) => {
+      boardDied = chunk.boardDiedLeanest;
+      return chunk.webPlayerBoard();
+    }),
+    boardGaveOut: () => boardDied?.() ?? false,
+    onBoardHeld: () => showBoardHeld(),
     canvas, boardEl,
     dimensionButton: element('dimension-button'),
     eyeButton: element('eye-button'),
     eyeMenu: element('eye-menu'),
     ar: { button: element('ar-button'), panel: element('ar-panel'), video: element('ar-video'), overlay: element('table') },
+    cutscene: {
+      overlay: element('cutscene-overlay'), curtain: element('cutscene-curtain'), backButton: element('back-to-ar'),
+      sendReady: (on) => session?.sendCutsceneReady(on) ?? false,
+      // The toolbar, the sheets drawer and the dice tray hide while a cutscene runs (the board's Roll dice stays).
+      onLock: (locked) => {
+        cutsceneLocked = locked;
+        table.classList.toggle('is-cutscene', locked);
+        if (locked) setDiceOpen(false);
+        element('toolbar').hidden = locked;
+      },
+    },
     viewButtons: element('view-buttons'),
     requestBoard: (on) => {
       // Back to 2D: the board's materials and models are let go.
@@ -211,9 +243,29 @@ const toolbar = new PageToolbar({
 // The board's own buttons (2D/3D, Eyes, AR) at the toolbar's end.
 toolbar.addGroup(element('board-buttons'));
 let assetsFrame: number | null = null;
-/** The page's images, each with a URL of its bytes too (Tabletop's board loads textures by URL). */
-async function decodeWithUrl(bytes: ArrayBuffer, mime: AssetMime): Promise<DecodedImage | null> {
-  const decoded = await decodeImage(bytes, mime);
+/** A phone's or tablet's page decodes no picture larger than this (`decodeImage`). */
+const PHONE_PICTURE_SIDE = 4096;
+const shortOfMemory = ((): boolean => {
+  try {
+    return window.matchMedia('(pointer: coarse)').matches || Math.min(window.screen.width, window.screen.height) < 700;
+  } catch {
+    return false;
+  }
+})();
+/** Stands in for a picture only the 3D board reads (by URL): never drawn. */
+let standIn: HTMLCanvasElement | null = null;
+/**
+ * The page's images, each with a URL of its bytes too (Tabletop's board loads textures by URL). A file only the board
+ * reads (a material's map, a stacked scene's floor) is not decoded at all: the board decodes it itself, at the size it
+ * draws it, and the page would otherwise hold every map whole (an old iPad's tab is killed by them).
+ */
+async function decodeWithUrl(bytes: ArrayBuffer, mime: AssetMime, use?: { boardOnly: boolean }): Promise<DecodedImage | null> {
+  if (use?.boardOnly && !isVideoMime(mime)) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    standIn ??= Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
+    return { image: standIn, width: 1, height: 1, urlOnly: true, url, release: () => URL.revokeObjectURL(url) } as DecodedImage;
+  }
+  const decoded = await decodeImage(bytes, mime, shortOfMemory ? PHONE_PICTURE_SIDE : Infinity);
   if (!decoded) return null;
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
   return { ...decoded, url, release: () => { decoded.release?.(); URL.revokeObjectURL(url); } } as DecodedImage;
@@ -235,6 +287,8 @@ const loader: AssetLoader = new AssetLoader({
     });
   },
 });
+/** The cutscene running now with its revealed scenes: the view plays it, the loader fetches its files. */
+const cutscenes = new CutsceneKeeper(loader, () => map);
 let sessionState: PlayerSessionState | null = null;
 let scene: PlayerScene | null = null;
 let started = false;
@@ -404,9 +458,9 @@ if (!target) {
         log.event('control', { tokens: tokenIds.length });
         map.setControlled(tokenIds);
       },
-      onMoveRefused: (tokenId) => {
-        log.event('move refused', { tokenId });
-        map.moveRefused(tokenId);
+      onMoveRefused: (tokenId, reason) => {
+        log.event('move refused', { tokenId, reason: reason ?? null });
+        map.moveRefused(tokenId, reason);
       },
       onSceneState: (paused) => {
         log.event('scene state', { paused });
@@ -429,8 +483,9 @@ if (!target) {
         map.setSheets(entries);
       },
       onPinNote: (answer) => map.receiveNote(answer),
-      onBoardOffer: (available) => {
+      onBoardOffer: (available, dice) => {
         log.event('board offer', { available });
+        boardDice = dice ?? null;
         map.boardOffer(available);
       },
       onBoardExtras: (extras) => {
@@ -438,6 +493,13 @@ if (!target) {
         map.boardExtras(extras);
       },
       onBoardCamera: (camera) => map.setBoardCamera(camera),
+      onCutscene: (cutscene) => {
+        log.event('cutscene', { runId: cutscene?.runId ?? null });
+        cutscenes.cutscene(cutscene);
+      },
+      onCutsceneScene: (runId, key, scene) => cutscenes.scene(runId, key, scene),
+      onCutsceneExtras: (runId, key, extras) => cutscenes.extras(runId, key, extras),
+      onCutsceneCamera: (runId, camera) => cutscenes.camera(runId, camera),
     });
     session.start();
   });

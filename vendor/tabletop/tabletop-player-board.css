@@ -198,6 +198,10 @@
   min-height: 0;
 }
 
+/* The Backgrounds tab: the editor fills what the tabs leave. */
+.atlas-tabletop-gallery-body.is-backgrounds { flex: 1 1 auto; }
+.atlas-tabletop-bg-host { flex: 1 1 auto; min-height: 480px; }
+
 /* A GLB drawn thinned (too many triangles). */
 .atlas-tabletop-heavy {
   color: var(--text-warning);
@@ -347,7 +351,23 @@
   pointer-events: none;
 }
 
+/* While a cutscene is made the bars cover the toolbar: it is taken away, not left clickable under them. */
+.tabletop-authoring .atlas-tabletop-toolbar-row { visibility: hidden; }
+/* Cinematic mode: the toolbar stays above the bars and the fade (the cinema layer is 200); the palette sits above both. */
+.tabletop-cinematic-mode .atlas-tabletop-toolbar-row { z-index: 205; }
+.tabletop-cinematic-mode .atlas-tabletop-atlas-ui { position: relative; z-index: 220; }
+/* Tabletop's switches and choices in the command palette (modes, fog, GM view, lighting presets) keep their icon, in
+   the accent while on, where Atlas would draw a checkbox. */
+.atlas-tabletop-command-icon { display: flex; align-items: center; justify-content: center; }
+.atlas-tabletop-command-icon svg { width: 16px; height: 16px; }
+.atlas-command-item-icon .atlas-tabletop-command-icon.is-on,
+.atlas-command-item.atlas-focused .atlas-command-item-icon .atlas-tabletop-command-icon.is-on { color: var(--interactive-accent); }
+/* The GM switches scenes while making cutscenes: the scene tabs stay above the bars, in Cinematic mode and the editor. */
+.tabletop-cinematic-mode .atlas-tabletop-scene-tabs,
+.tabletop-authoring .atlas-tabletop-scene-tabs { z-index: 210; }
+
 .atlas-tabletop-toolbar,
+.atlas-tabletop-help-bar,
 .atlas-tabletop-palette {
   pointer-events: auto;
   background: var(--background-primary);
@@ -356,12 +376,522 @@
   box-shadow: var(--shadow-l);
 }
 
+/* The main toolbar and the bars beside it (Atlas 0.17's bottom row: the keyboard shortcuts bar at its end). */
+.atlas-tabletop-bar-line {
+  order: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.atlas-tabletop-help-bar {
+  /* In the board's bottom-right corner, level with the toolbar's foot (the row is the positioned box). */
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  flex-shrink: 0;
+}
+
+/* Atlas's toolbar rules show every `.atlas-vtt-toolbar` as flex: hidden or stepped aside, this bar is not shown. */
+.atlas-tabletop-bar-line > .atlas-tabletop-help-bar[hidden],
+.atlas-tabletop-bar-line > .atlas-tabletop-help-bar.is-squeezed { display: none !important; }
+
 .atlas-tabletop-toolbar {
   order: 2;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px;
+}
+
+/* The Water painter's Fog-style horizontal bars above the main toolbar (`FogToolBar` / `ToolOptionsBar`); the Lighting bar
+   is built from the same classes. */
+.atlas-tabletop-atlas .atlas-tabletop-water-bars {
+  order: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+.atlas-tabletop-atlas .atlas-tabletop-water-bars[hidden] {
+  display: none;
+}
+
+.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-water-bar {
+  box-sizing: border-box;
+  gap: 4px;
+  padding: 4px;
+  pointer-events: auto;
+  --atlas-panel-inner-radius: 14px;
+  border-radius: 15.5px;
+  --atlas-bar-control-radius: clamp(0px, calc(var(--atlas-panel-inner-radius, 15.5px) - 4px), 16px);
+  --no-tooltip: true;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-water-bar .atlas-tool-button > span > button.btn--icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--atlas-bar-control-radius, 10px);
+}
+
+/* Bar 1 (liquids) uses solid accent fill for active; Bar 2 (tools) uses subtle tinted choice fill like Atlas's FogToolBar. */
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-water-bar button.btn.atlas-tool-bar__choice.is-active {
+  background: var(--background-modifier-active-hover) !important;
+  color: var(--text-accent) !important;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-water-bar button.btn.atlas-tool-bar__choice.is-active:hover {
+  background: var(--background-modifier-active-hover) !important;
+  color: var(--text-accent-hover, var(--text-accent)) !important;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-water-bar button.btn.atlas-tool-bar__choice.atlas-is-active {
+  background: var(--background-modifier-active-hover) !important;
+  color: var(--text-normal) !important;
+}
+
+.atlas-tabletop-water-bar .atlas-fog-size-dot {
+  display: block;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.atlas-tabletop-water-bar .atlas-tool-bar__dot {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 18%, transparent);
+}
+
+.atlas-tabletop-water-popover-anchor {
+  position: relative;
+}
+
+.atlas-tabletop-water-popover {
+  min-width: 224px;
+  max-height: min(440px, calc(100vh - 160px));
+  overflow-y: auto;
+}
+
+.atlas-tabletop-water-popover--center {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.atlas-tabletop-water-popover--motion {
+  min-width: 236px;
+}
+
+.atlas-tabletop-water-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.atlas-tabletop-water-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.atlas-tabletop-water-slider .atlas-tabletop-palette__range {
+  width: 100%;
+  accent-color: var(--interactive-accent);
+}
+
+.atlas-tabletop-water-slider.is-disabled {
+  opacity: 0.45;
+}
+
+.atlas-tabletop-water-slider__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-ui-smaller, 12px);
+}
+
+.atlas-tabletop-water-slider__value {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
+.atlas-tabletop-water-tint-row {
+  padding: 6px 2px 0;
+}
+
+/* The divider between an option bar's tools and its last action. */
+.atlas-tabletop-bar-sep {
+  width: 1px;
+  height: 18px;
+  margin-inline: 2px;
+  background: var(--divider-color, var(--background-modifier-border));
+  flex-shrink: 0;
+}
+
+.atlas-tabletop-bar-sep[hidden] {
+  display: none;
+}
+
+/* The fog tool's bars above the main toolbar (Atlas's `FogToolBar`): the same look as the Water painter's. */
+.atlas-tabletop-atlas .atlas-tabletop-fog-bars {
+  order: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+.atlas-tabletop-atlas .atlas-tabletop-fog-bars[hidden] {
+  display: none;
+}
+
+.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-fog-bar {
+  box-sizing: border-box;
+  gap: 4px;
+  padding: 4px;
+  pointer-events: auto;
+  --atlas-panel-inner-radius: 14px;
+  border-radius: 15.5px;
+  --atlas-bar-control-radius: clamp(0px, calc(var(--atlas-panel-inner-radius, 15.5px) - 4px), 16px);
+  --no-tooltip: true;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-fog-bar .atlas-tool-button > span > button.btn--icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--atlas-bar-control-radius, 10px);
+}
+
+/* Bar 1 (liquids) uses solid accent fill for active; Bar 2 (tools) uses subtle tinted choice fill like Atlas's FogToolBar. */
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-fog-bar button.btn.atlas-tool-bar__choice.is-active {
+  background: var(--background-modifier-active-hover) !important;
+  color: var(--text-accent) !important;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-fog-bar button.btn.atlas-tool-bar__choice.is-active:hover {
+  background: var(--background-modifier-active-hover) !important;
+  color: var(--text-accent-hover, var(--text-accent)) !important;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-fog-bar button.btn.atlas-tool-bar__choice.atlas-is-active {
+  background: var(--background-modifier-active-hover) !important;
+  color: var(--text-normal) !important;
+}
+
+.atlas-tabletop-fog-bar .atlas-fog-size-dot {
+  display: block;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.atlas-tabletop-fog-bar .atlas-tool-bar__dot {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 18%, transparent);
+}
+
+.atlas-tabletop-fog-popover-anchor {
+  position: relative;
+}
+
+.atlas-tabletop-fog-popover {
+  min-width: 224px;
+  max-height: min(440px, calc(100vh - 160px));
+  overflow-y: auto;
+}
+
+.atlas-tabletop-fog-popover--center {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.atlas-tabletop-fog-popover--motion {
+  min-width: 236px;
+}
+
+.atlas-tabletop-fog-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.atlas-tabletop-fog-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.atlas-tabletop-fog-slider .atlas-tabletop-palette__range {
+  width: 100%;
+  accent-color: var(--interactive-accent);
+}
+
+.atlas-tabletop-fog-slider.is-disabled {
+  opacity: 0.45;
+}
+
+.atlas-tabletop-fog-slider__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-ui-smaller, 12px);
+}
+
+.atlas-tabletop-fog-slider__value {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
+.atlas-tabletop-fog-tint-row {
+  padding: 6px 2px 0;
+}
+
+
+/* Atlas's Measure tool bars (`MeasureToolBar.tsx`) and Look / Options dropdowns (`MeasureToolGroup.tsx`). */
+.atlas-tabletop-atlas .atlas-tabletop-measure-bars {
+  order: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+.atlas-tabletop-atlas .atlas-tabletop-measure-bars[hidden] {
+  display: none;
+}
+
+.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-measure-bar {
+  box-sizing: border-box;
+  gap: 4px;
+  padding: 4px;
+  pointer-events: auto;
+  --atlas-panel-inner-radius: 14px;
+  border-radius: 15.5px;
+  --atlas-bar-control-radius: clamp(0px, calc(var(--atlas-panel-inner-radius, 15.5px) - 4px), 16px);
+  --no-tooltip: true;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-measure-bar .atlas-tool-button > span > button.btn--icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--atlas-bar-control-radius, 10px);
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-measure-bar button.btn.atlas-tool-bar__choice.is-active {
+  background: var(--background-modifier-active-hover) !important;
+  color: var(--text-accent) !important;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-measure-bar button.btn.atlas-tool-bar__choice.is-active:hover {
+  background: var(--background-modifier-active-hover) !important;
+  color: var(--text-accent-hover, var(--text-accent)) !important;
+}
+
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-measure-bar .atlas-tabletop-tool-button:disabled,
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar.atlas-tabletop-measure-bar .atlas-tabletop-tool-button:disabled:hover {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+}
+
+.atlas-tabletop-measure-bar .atlas-tool-bar__dot {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 18%, transparent);
+}
+
+.atlas-tabletop-measure-look-anchor {
+  position: relative;
+}
+
+.atlas-tabletop-measure-look-popover {
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 244px;
+}
+
+.atlas-tabletop-measure-look-popover .atlas-dropdown-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.atlas-tabletop-measure-options {
+  min-width: 230px;
+}
+
+.atlas-tabletop-measure-options .atlas-dropdown-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px;
+}
+
+.atlas-tabletop-measure-look-popover .atlas-light-popover__kinds {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.atlas-tabletop-measure-look-popover .atlas-light-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.atlas-tabletop-measure-look-popover .atlas-light-kind:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.atlas-tabletop-measure-look-popover .atlas-light-kind[aria-pressed="true"] {
+  border-color: var(--interactive-accent);
+  color: var(--atlas-light-tint, var(--interactive-accent));
+  background: var(--background-modifier-active-hover);
+}
+
+.atlas-tabletop-measure-look-popover .atlas-light-kind svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Atlas's hover tooltip (`tooltip.css` / `ToolButton.tsx`), copied so it looks identical with or without Atlas's styles. */
+.tooltip-content.atlas-tabletop-atlas-tooltip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 100000;
+  overflow: hidden;
+  border-radius: 15.5px;
+  border: 1.5px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 18%, transparent);
+  background-color: var(--background-primary);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding: 8px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--text-normal);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.1);
+  will-change: transform, opacity;
+  pointer-events: none;
+  animation: atlas-tabletop-tip-fade-in 120ms cubic-bezier(0.23, 1, 0.32, 1), atlas-tabletop-tip-zoom-in 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.tooltip-content.atlas-tabletop-atlas-tooltip[hidden] {
+  display: none;
+}
+
+.tooltip-content.atlas-tabletop-atlas-tooltip[data-side="top"] {
+  animation: atlas-tabletop-tip-fade-in 120ms cubic-bezier(0.23, 1, 0.32, 1), atlas-tabletop-tip-zoom-in 120ms cubic-bezier(0.23, 1, 0.32, 1), atlas-tabletop-tip-slide-up 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.tooltip-content.atlas-tabletop-atlas-tooltip[data-side="bottom"] {
+  animation: atlas-tabletop-tip-fade-in 120ms cubic-bezier(0.23, 1, 0.32, 1), atlas-tabletop-tip-zoom-in 120ms cubic-bezier(0.23, 1, 0.32, 1), atlas-tabletop-tip-slide-down 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.tooltip-content.atlas-tabletop-atlas-tooltip[data-state="closed"],
+.tooltip-content.atlas-tabletop-atlas-tooltip[data-side][data-state="closed"] {
+  animation: atlas-tabletop-tip-fade-out 100ms cubic-bezier(0.23, 1, 0.32, 1), atlas-tabletop-tip-zoom-out 100ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.atlas-tabletop-atlas-tooltip .tooltip-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.atlas-tabletop-atlas-tooltip .tooltip-label {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.atlas-tabletop-atlas-tooltip .tooltip-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background-color: var(--background-primary);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  font-family: inherit;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.atlas-tabletop-atlas-tooltip .tooltip-kbd[hidden],
+.atlas-tabletop-atlas-tooltip .tooltip-subtitle[hidden] {
+  display: none;
+}
+
+.atlas-tabletop-atlas-tooltip .tooltip-subtitle {
+  display: block;
+  margin-top: 4px;
+  max-width: 260px;
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+  font-weight: 400;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+@keyframes atlas-tabletop-tip-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes atlas-tabletop-tip-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes atlas-tabletop-tip-zoom-in { from { transform: scale(0.96); } to { transform: scale(1); } }
+@keyframes atlas-tabletop-tip-zoom-out { from { transform: scale(1); } to { transform: scale(0.96); } }
+@keyframes atlas-tabletop-tip-slide-up { from { transform: translateY(4px); } to { transform: translateY(0); } }
+@keyframes atlas-tabletop-tip-slide-down { from { transform: translateY(-4px); } to { transform: translateY(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip-content.atlas-tabletop-atlas-tooltip,
+  .tooltip-content.atlas-tabletop-atlas-tooltip[data-side] {
+    animation: atlas-tabletop-tip-fade-in 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .tooltip-content.atlas-tabletop-atlas-tooltip[data-side][data-state="closed"] {
+    animation: atlas-tabletop-tip-fade-out 100ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
 }
 
 
@@ -377,15 +907,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--size-4-3);
+  /* A long panel scrolls rather than running off the top of the board. */
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
 }
 
 .atlas-tabletop-palette[hidden] {
   display: none;
-}
-
-.atlas-tabletop-palette__title {
-  font-weight: var(--font-semibold);
-  color: var(--text-normal);
 }
 
 .atlas-tabletop-palette__section {
@@ -397,14 +925,6 @@
   background: var(--background-secondary);
 }
 
-.atlas-tabletop-palette__heading {
-  font-size: var(--font-ui-smaller);
-  font-weight: var(--font-semibold);
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
 .atlas-tabletop-palette__field {
   display: flex;
   align-items: center;
@@ -413,18 +933,13 @@
   color: var(--text-normal);
 }
 
+/* A field the panel puts away (the ground's rows of another background): its flex must not show it. */
+.atlas-tabletop-palette__field[hidden] {
+  display: none;
+}
+
 .atlas-tabletop-palette__label {
   flex: 1;
-}
-
-.atlas-tabletop-palette__input {
-  width: 64px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.atlas-tabletop-palette__input[aria-invalid] {
-  border-color: var(--text-error);
 }
 
 .atlas-tabletop-palette__unit,
@@ -532,6 +1047,11 @@ body.atlas-tabletop-player-window .view-header {
   padding-top: 0;
   margin-top: 0;
   border-top: none;
+}
+
+/* A section the menu puts away (the lava types while the brush paints water or acid). */
+.atlas-tabletop-atlas .atlas-dropdown-section[hidden] {
+  display: none;
 }
 
 .atlas-tabletop-atlas .atlas-dropdown-label {
@@ -690,7 +1210,8 @@ body.atlas-tabletop-player-window .view-header {
   border-radius: max(0px, calc(var(--atlas-panel-inner-radius, var(--radius-l)) - 8px));
 }
 
-.atlas-tabletop-atlas .atlas-dropdown-content .btn--ghost {
+/* Atlas's segmented choices keep Atlas's own look (the track, the chosen one's pill). */
+.atlas-tabletop-atlas .atlas-dropdown-content .btn--ghost:not(.atlas-segmented__option) {
   background: transparent;
   color: inherit;
   border: none;
@@ -829,7 +1350,7 @@ body.atlas-tabletop-player-window .view-header {
   transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1), background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar button.btn:not(.atlas-dice-tray *) {
+.atlas-tabletop-atlas.atlas-tabletop-atlas.atlas-tabletop-atlas .atlas-vtt-toolbar button.btn:not(.atlas-dice-tray *):not(.atlas-segmented__option) {
   background: transparent;
   border: none;
   outline: none;
@@ -993,318 +1514,64 @@ body.atlas-tabletop-player-window .view-header {
 .atlas-condition-badge{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border-radius:50%;color:#fff;font-weight:var(--font-bold);line-height:1;background:linear-gradient(to bottom,color-mix(in srgb,var(--atlas-condition-color),#fff 18%),var(--atlas-condition-color) 55%,color-mix(in srgb,var(--atlas-condition-color),#000 20%));box-shadow:0 0 0 1px #111114,inset 0 1px #ffffff59,0 1px 2px #0000004d}
 .atlas-condition-badge--light{color:#16161a}
 
-/* Atlas's initiative tracker (0.8.0, `initiative-tracker.scss` and `token-portrait.scss`), copied rule for rule under
-   Tabletop's root, its classes renamed `tabletop-initiative-*`: Atlas 0.9 restyled its own tracker with global rules
-   on the `atlas-initiative-*` names, which would otherwise reach this one. Atlas fixes it to its window's right edge; here it stands at the board's, centred, clear of the
-   toolbar. Atlas's ring is an image tinted with the token's colour; here a ring of that colour, as wide. */
+/* The initiative tracker: Atlas 0.20's GM tracker (`atlas-initiative-*`, styled by Atlas's own styles.css, as its cards, side
+   headings, shades and round are) drawn as a row across the board's top (`src/board/initiativePanel.ts`). Atlas fixes its
+   column to its window's right edge; this only places the row: centred under the scene tabs, clear of the widgets at the top right
+   and of the toolbar at the foot, scrolling sideways when it holds more than fit. Atlas's bars float above and below its column;
+   a row's stand below it, Roll and Start or End combat at its start and the turn's arrows at its end. */
 .atlas-tabletop-initiative[hidden] { display: none; }
 
-.atlas-tabletop-atlas .tabletop-initiative-tracker {
+.atlas-tabletop-atlas .tabletop-initiative-tracker.atlas-initiative-tracker {
   position: absolute;
-  top: 50%;
-  right: 12px;
-  transform: translateY(-50%);
-  width: 96px;
-  max-height: calc(100% - 2 * 88px);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding: 8px;
+  top: 52px;
+  right: 0;
+  left: 0;
+  width: fit-content;
+  max-width: calc(100% - 2 * 168px);
+  max-height: none;
+  margin-inline: auto;
+  transform: none;
   z-index: 25;
-  font-family: var(--font-interface);
-  pointer-events: auto;
-  box-sizing: border-box;
-  background: var(--background-primary);
-  border: 1.5px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 18%, transparent);
-  box-shadow: var(--shadow-l);
-  --atlas-panel-inner-radius: calc(var(--radius-xl) - 1.5px);
-  border-radius: var(--radius-xl);
-  corner-shape: var(--corner-shape, round);
-  overflow: hidden;
 }
 
-.atlas-tabletop-atlas .tabletop-initiative-tracker__controls,
-.atlas-tabletop-atlas .tabletop-initiative-tracker__turn-controls {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
+/* Atlas's top row card (`player-initiative.scss`): as wide as its column, less the column's border and padding. */
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-card--tile { width: calc(96px - 2 * 1.5px - 2 * 4px); flex: none; }
+/* The compact view's lines, side by side. */
+.atlas-tabletop-atlas .tabletop-initiative-tracker.atlas-initiative-tracker--compact .atlas-initiative-card { width: 184px; flex: none; }
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-panel__list { flex: 1 1 auto; align-items: stretch; }
+
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-tracker__float--top,
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-tracker__float--bottom {
+  top: calc(100% + 1.5px + 8px);
+  bottom: auto;
 }
-
-.atlas-tabletop-atlas .tabletop-initiative-tracker__round {
-  flex: 1;
-  font-size: 11px;
-  color: var(--text-muted);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-  text-align: center;
-  min-width: 0;
-}
-
-/* The first and last rows sit 8px inside the border: their outer buttons' outer corners run with the panel's. */
-.atlas-tabletop-atlas .tabletop-initiative-tracker__controls > .tabletop-initiative-tracker__btn:first-child { corner-shape: var(--corner-shape, round); border-top-left-radius: max(0px, calc(var(--atlas-panel-inner-radius, var(--radius-l)) - 8px)); }
-.atlas-tabletop-atlas .tabletop-initiative-tracker__controls > .tabletop-initiative-tracker__btn:last-child { corner-shape: var(--corner-shape, round); border-top-right-radius: max(0px, calc(var(--atlas-panel-inner-radius, var(--radius-l)) - 8px)); }
-.atlas-tabletop-atlas .tabletop-initiative-tracker__turn-controls > .tabletop-initiative-tracker__btn:first-child { corner-shape: var(--corner-shape, round); border-bottom-left-radius: max(0px, calc(var(--atlas-panel-inner-radius, var(--radius-l)) - 8px)); }
-.atlas-tabletop-atlas .tabletop-initiative-tracker__turn-controls > .tabletop-initiative-tracker__btn:last-child { corner-shape: var(--corner-shape, round); border-bottom-right-radius: max(0px, calc(var(--atlas-panel-inner-radius, var(--radius-l)) - 8px)); }
-
-.atlas-tabletop-atlas .tabletop-initiative-tracker__btn {
-  flex: 1;
-  height: 36px;
-  padding: 0;
-  border-radius: 8px;
-  transition: all 0.15s ease;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-tracker__btn:disabled {
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-tracker__btn--end { color: var(--color-red); }
-
-.atlas-tabletop-atlas .tabletop-initiative-tracker__btn--pressed {
-  transform: scale(0.9);
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-tracker__btn svg {
-  width: 16px;
-  height: 16px;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-tracker__content {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
-  scroll-behavior: smooth;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .atlas-tabletop-atlas .tabletop-initiative-tracker__content { scroll-behavior: auto; }
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-tracker__content::-webkit-scrollbar { display: none; }
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-tracker__float--top { left: 0; transform: translate(0, var(--atlas-float-nudge)); }
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-tracker__float--bottom { left: auto; right: 0; transform: translate(0, var(--atlas-float-nudge)); }
+/* The bars float below a row: they rise from under it. */
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-tracker__float { --atlas-float-nudge: -4px; }
+/* The pointer counts as near the row over it and the room below it, where its bars are: not above, where the scene tabs are. */
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-tracker__reach { inset: 0 -8px -52px; }
 
 .atlas-tabletop-atlas .tabletop-initiative-tracker__empty {
+  align-self: center;
   margin: 0;
+  padding: 0 8px;
   font-size: 11px;
   line-height: 1.4;
   color: var(--text-muted);
-  text-align: center;
+  white-space: nowrap;
 }
 
-.atlas-tabletop-atlas .tabletop-initiative-side {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
+/* The compact lines are as high as one line of text: the round at the row's end reads along it, not up its height. */
+.atlas-tabletop-atlas .tabletop-initiative-tracker.atlas-initiative-tracker--compact .atlas-initiative-panel__round { writing-mode: horizontal-tb; transform: none; align-items: center; padding: 0 12px 0 16px; }
 
-.atlas-tabletop-atlas .tabletop-initiative-side__label {
-  margin: 0;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--text-muted);
-  text-align: center;
-}
+/* Where a dragged card would land: before or after the card it is over. */
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-card.tabletop-initiative-card--drop-before { box-shadow: -3px 0 0 0 var(--interactive-accent); }
+.atlas-tabletop-atlas .tabletop-initiative-tracker .atlas-initiative-card.tabletop-initiative-card--drop-after { box-shadow: 3px 0 0 0 var(--interactive-accent); }
 
-.atlas-tabletop-atlas .tabletop-initiative-side--active .tabletop-initiative-side__label { color: var(--interactive-accent); }
+/* The Connect banner stands below the row while it is open. */
+.atlas-tabletop-initiative:not([hidden]) ~ .atlas-tabletop-banner { top: 164px; }
 
-.atlas-tabletop-atlas .tabletop-initiative-side--active .tabletop-initiative-card:not(.tabletop-initiative-card--sitting-out) {
-  border-color: var(--interactive-accent);
-  box-shadow: inset 0 0 0 1px var(--interactive-accent);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  width: 100%;
-  background: var(--background-modifier-hover);
-  border: 1.5px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 6%, transparent);
-  border-radius: 8px;
-  cursor: grab;
-  transition: all 0.2s ease;
-  position: relative;
-  box-sizing: border-box;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card:hover {
-  background: var(--background-modifier-active-hover);
-  border-color: color-mix(in oklch, var(--mono-100, var(--text-normal)) 12%, transparent);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card:active {
-  cursor: grabbing;
-  transform: scale(0.96);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card--active {
-  border-color: var(--interactive-accent);
-  box-shadow:
-    inset 0 0 0 1px var(--interactive-accent),
-    inset 0 0 12px color-mix(in oklch, var(--interactive-accent) 25%, transparent);
-  animation: atlas-tabletop-initiative-pulse 2s ease-in-out infinite;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card--defeated {
-  opacity: 0.45;
-  filter: grayscale(70%);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card--sitting-out { opacity: 0.45; }
-
-.atlas-tabletop-atlas .tabletop-initiative-card--hidden .tabletop-initiative-card__portrait { opacity: 0.5; }
-
-.atlas-tabletop-atlas .tabletop-initiative-card--drop-above::before,
-.atlas-tabletop-atlas .tabletop-initiative-card--drop-below::after {
-  content: '';
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  height: 2px;
-  background: var(--interactive-accent);
-  border-radius: 1px;
-  box-shadow: 0 0 8px var(--interactive-accent);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card--drop-above::before { top: -3px; }
-.atlas-tabletop-atlas .tabletop-initiative-card--drop-below::after { bottom: -3px; }
-
-@keyframes atlas-tabletop-initiative-pulse {
-  50% {
-    box-shadow:
-      inset 0 0 0 1px var(--interactive-accent),
-      inset 0 0 16px color-mix(in oklch, var(--interactive-accent) 45%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .atlas-tabletop-atlas .tabletop-initiative-card--active { animation: none; }
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__drag-handle { display: none; }
-
-.atlas-tabletop-atlas .tabletop-initiative-card__avatar-wrapper {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__instance-badge,
-.atlas-tabletop-atlas .tabletop-initiative-card__hidden-badge {
-  position: absolute;
-  bottom: -2px;
-  left: -4px;
-  min-width: 18px;
-  height: 18px;
-  border-radius: 9px;
-  background: #000;
-  border: 1.5px solid #555;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 4px;
-  box-sizing: border-box;
-  z-index: 2;
-  pointer-events: none;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__hidden-badge {
-  top: -2px;
-  right: -4px;
-  bottom: auto;
-  left: auto;
-  padding: 0;
-  pointer-events: auto;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__hidden-badge svg {
-  width: 12px;
-  height: 12px;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__portrait { width: 48px; }
-
-.atlas-tabletop-atlas .tabletop-initiative-card__avatar {
-  position: relative;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  overflow: hidden;
-  flex-shrink: 0;
-  background: var(--background-secondary);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__avatar svg {
-  width: 18px;
-  height: 18px;
-  color: var(--text-muted);
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__defeated-overlay {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
-  color: var(--text-muted);
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__defeated-overlay svg {
-  width: 24px;
-  height: 24px;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__initiative {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-normal);
-  line-height: 1;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__resources {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__hp-bar {
-  width: 100%;
-  height: 4px;
-  background: color-mix(in oklch, var(--mono-100, var(--text-normal)) 10%, transparent);
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.atlas-tabletop-atlas .tabletop-initiative-card__hp-fill {
-  height: 100%;
-  border-radius: 2px;
-  background: var(--atlas-resource-color, var(--color-green));
-  transition: width 0.3s ease;
-}
 
 .atlas-tabletop-atlas .atlas-token-portrait {
   position: relative;
@@ -1434,6 +1701,8 @@ body.atlas-tabletop-player-window .view-header {
   to { opacity: 1; transform: translateX(0) scale(1); }
 }
 
+/* Atlas 0.18's compact tracker (its Compact view setting; `initiative-tracker-compact.scss`, restated under the board's class names):
+
 .atlas-tabletop-palette__check { margin: 0; }
 
 /* The material editor: a wall's worth of the texture (four squares by two) at the chosen scale. */
@@ -1493,12 +1762,33 @@ body.atlas-tabletop-player-window .view-header {
 .atlas-tabletop-scene-tabs { position: absolute; top: 0; left: 0; right: 0; height: 0; z-index: 7; pointer-events: none; }
 .atlas-tabletop-scene-tabs[hidden] { display: none; }
 .atlas-tabletop-scene-tabs .atlas-scene-tab-bar { pointer-events: auto; }
+/* The layer a scene stands on ("+2"), in the tab's label beside its name. */
+.atlas-tabletop-scene-tabs .atlas-tabletop-scene-tab__layer {
+  flex: none;
+  padding: 0 4px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
 /* The banner and the handout sit below the tabs. */
 .atlas-tabletop-banner, .atlas-tabletop-handout { top: 52px; }
 
 /* The GM's dice tray, opened from the Dice button in the toolbar's end slot: Atlas's own tray (its styles), over the button. */
 .atlas-tabletop-atlas .atlas-dice-tray.atlas-tabletop-dice-picker { cursor: default; }
 .atlas-tabletop-atlas .atlas-dice-tray.atlas-tabletop-dice-picker[hidden] { display: none; }
+/* Atlas's classes set a display of their own, which would show what the tray hides (the saved rolls, their bookmark). */
+.atlas-tabletop-atlas .atlas-tabletop-dice-picker [hidden] { display: none !important; }
+.atlas-tabletop-atlas .atlas-dice-tray__actions .atlas-tabletop-dice-tray-log {
+  flex: none;
+  width: 40px;
+  min-width: 40px;
+  padding: 0;
+  color: var(--text-muted);
+}
+.atlas-tabletop-atlas .atlas-dice-tray__actions .atlas-tabletop-dice-tray-log:hover { color: var(--text-normal); }
+.atlas-tabletop-atlas .atlas-dice-tray__actions .atlas-tabletop-dice-tray-log svg { width: 16px; height: 16px; }
 /* A render of the pack's own die (Atlas's line art blends into the button; a picture must not). */
 .atlas-tabletop-die-picture { display: block; width: 40px; height: 40px; pointer-events: none; }
 .atlas-tabletop-dice-face-name { font-size: var(--font-ui-small); font-weight: var(--font-semibold); color: var(--text-muted); }
@@ -1545,31 +1835,61 @@ body.atlas-tabletop-player-window .view-header {
 .atlas-tabletop-dice-prompt__clear { height: 28px; padding: 0 12px; }
 .atlas-tabletop-dice-prompt__throw[hidden], .atlas-tabletop-dice-prompt__clear[hidden] { display: none; }
 
-/* The GM's dice log, opened from the Log button beside Dice: Atlas's dropdown above the button, the rolls newest first. */
+/* The GM's dice log: styled to match Atlas's DiceRollLog, embedded inside the Stat sheet card's second tab. */
 .atlas-tabletop-atlas .atlas-tabletop-dice-log { right: -8px; width: 320px; cursor: default; }
-.atlas-tabletop-dice-log__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; }
-.atlas-tabletop-dice-log__empty { margin: 0; padding: 16px 4px; text-align: center; color: var(--text-muted); font-size: var(--font-ui-small); }
+.atlas-tabletop-dice-log--embedded { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
+.atlas-tabletop-dice-log--embedded .atlas-tabletop-dice-log__list { max-height: none; overflow-y: visible; gap: 8px; }
+.atlas-tabletop-dice-log__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; }
+.atlas-tabletop-dice-log__empty { margin: 0; padding: 16px 4px; text-align: center; color: var(--text-faint); font-size: var(--font-ui-small); }
+.atlas-tabletop-dice-log--embedded .atlas-tabletop-dice-log__empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px 8px;
+}
+.atlas-tabletop-dice-log__empty-icon { display: inline-flex; color: var(--text-faint); opacity: 0.4; }
+.atlas-tabletop-dice-log__empty-icon svg { width: 24px; height: 24px; }
 .atlas-tabletop-dice-log__empty[hidden] { display: none; }
-.atlas-tabletop-dice-log__entry { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
-.atlas-tabletop-dice-log__who { font-size: var(--font-ui-small); font-weight: var(--font-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.atlas-tabletop-dice-log__summary { display: flex; align-items: baseline; gap: 6px; }
-.atlas-tabletop-dice-log__formula, .atlas-tabletop-dice-log__eq { color: var(--text-muted); font-size: var(--font-ui-small); }
-.atlas-tabletop-dice-log__total { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.atlas-tabletop-dice-log__entry {
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 10px;
+  background: var(--background-modifier-hover);
+  border: 1px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 10%, transparent);
+  border-radius: max(var(--radius-m, 8px), calc(var(--atlas-panel-inner-radius, 16px) - 8px));
+  transition: background 100ms cubic-bezier(0.4, 0, 0.2, 1), border-color 100ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.atlas-tabletop-dice-log__entry:hover { background: var(--background-modifier-active-hover); }
+.atlas-tabletop-dice-log__who { font-size: var(--font-ui-smaller, 12px); font-weight: var(--font-semibold); color: var(--text-normal); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atlas-tabletop-dice-log__summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; font-family: var(--font-monospace); }
+.atlas-tabletop-dice-log__formula { color: var(--text-muted); font-size: var(--font-ui-smaller, 12px); font-weight: var(--font-medium, 500); }
+.atlas-tabletop-dice-log__eq { color: var(--text-faint); font-size: var(--font-ui-smaller, 12px); font-weight: var(--font-medium, 500); }
+.atlas-tabletop-dice-log__total {
+  font-size: var(--font-ui-medium, 16px); font-weight: 700; font-family: var(--font-monospace);
+  font-variant-numeric: tabular-nums; line-height: 1; color: var(--atlas-dice-total-color, var(--interactive-accent));
+}
 .atlas-tabletop-dice-log__more { align-self: center; color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .atlas-tabletop-dice-log__formula, .atlas-tabletop-dice-card__formula { overflow-wrap: anywhere; min-width: 0; }
-.atlas-tabletop-dice-log__dice, .atlas-tabletop-dice-card__dice { display: flex; flex-wrap: wrap; gap: 4px; }
+.atlas-tabletop-dice-log__dice, .atlas-tabletop-dice-card__dice { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.atlas-tabletop-dice-log__tag { align-self: center; color: var(--text-muted); font-size: var(--font-ui-smaller, 11px); font-weight: var(--font-medium, 500); }
 .atlas-tabletop-dice-log__die {
   display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; padding: 0 4px; box-sizing: border-box;
-  border-radius: 4px; background: var(--background-secondary); color: var(--text-normal);
+  border-radius: var(--radius-s, 4px); background: var(--background-secondary); color: var(--text-normal);
   border-bottom: 2px solid var(--die-tag-colour, transparent);
   font-family: var(--font-monospace); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
 }
-.atlas-tabletop-dice-log__die.is-max { color: var(--color-green, #2f9e44); }
-.atlas-tabletop-dice-log__die.is-min { color: var(--color-red, #e03131); }
+.atlas-tabletop-dice-log__die.is-max { background: color-mix(in oklch, var(--color-green) 15%, transparent); color: var(--color-green); }
+.atlas-tabletop-dice-log__die.is-min { background: color-mix(in oklch, var(--color-red) 15%, transparent); color: var(--color-red); }
 .atlas-tabletop-dice-log__die.is-dropped,
-.atlas-tabletop-dice-log__die.is-rerolled { background: transparent; color: var(--text-faint); text-decoration: line-through; }
-.atlas-tabletop-dice-log__entry.is-crit-success { border-color: var(--color-green, #2f9e44); box-shadow: inset 3px 0 0 var(--color-green, #2f9e44); }
-.atlas-tabletop-dice-log__entry.is-crit-failure { border-color: var(--color-red, #e03131); box-shadow: inset 3px 0 0 var(--color-red, #e03131); }
+.atlas-tabletop-dice-log__die.is-rerolled {
+  background: transparent; box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+  color: var(--text-faint); text-decoration: line-through;
+}
+.atlas-tabletop-dice-log__entry.is-crit-success {
+  --atlas-dice-total-color: var(--color-green);
+  border-color: color-mix(in oklch, var(--color-green) 40%, transparent);
+  background: linear-gradient(135deg, color-mix(in oklch, var(--color-green) 8%, transparent) 0%, var(--background-modifier-hover) 100%);
+}
+.atlas-tabletop-dice-log__entry.is-crit-failure {
+  --atlas-dice-total-color: var(--color-red);
+  border-color: color-mix(in oklch, var(--color-red) 40%, transparent);
+  background: linear-gradient(135deg, color-mix(in oklch, var(--color-red) 8%, transparent) 0%, var(--background-modifier-hover) 100%);
+}
 
 /* A new roll as a card over the board, as Atlas's result card: the roller, the ability in small caps, a hero total;
    yellow for a critical success, red for a failure. */
@@ -1595,32 +1915,85 @@ body.atlas-tabletop-player-window .view-header {
 .atlas-tabletop-dice-card__total { flex-shrink: 0; font-size: 36px; line-height: 1; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--card-accent); animation: atlas-tabletop-card-land 0.5s cubic-bezier(0.23, 1, 0.32, 1) 250ms both; }
 @media (prefers-reduced-motion: reduce) { .atlas-tabletop-dice-card.atlas-tabletop-dice-card, .atlas-tabletop-dice-card__total.atlas-tabletop-dice-card__total { animation-duration: 1ms; animation-delay: 0ms; } }
 
-/* The selected token's stat sheet, opened from the toolbar: a drawer at the board's left edge, under the scene tabs, its rolls as small chips. */
+/* The selected token's stat sheet and dice log: an Atlas DiceRollLog-style floating panel at the left edge with browser-like tabs across its top strip. */
 .atlas-tabletop-sheet {
-  position: absolute; top: 56px; left: 16px; bottom: 88px; z-index: 21; box-sizing: border-box; width: 340px; max-width: calc(100% - 32px);
-  display: flex; flex-direction: column; border-radius: var(--radius-l); background: var(--background-primary);
-  border: 1.5px solid color-mix(in oklch, var(--text-normal) 18%, transparent); box-shadow: var(--shadow-l);
-  color: var(--text-normal); font-size: var(--font-ui-small); cursor: default;
+  --atlas-panel-inner-radius: calc(var(--radius-xl, 24px) - 1.5px);
+  position: absolute; top: 56px; left: 12px; bottom: 88px; z-index: 21; box-sizing: border-box; width: 360px; max-width: calc(100% - 24px);
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: var(--radius-xl, 24px); corner-shape: var(--corner-shape, round);
+  background: var(--background-primary);
+  border: 1.5px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 18%, transparent); box-shadow: var(--shadow-l);
+  color: var(--text-normal); font-family: var(--font-interface); font-size: var(--font-ui-small); cursor: default;
 }
+.atlas-tabletop-sheet:focus { outline: none; }
 .atlas-tabletop-sheet[hidden] { display: none; }
 /* Pinned, the drawer lies under the toolbar's panels (the toolbar is at 20) and stays open. */
 .atlas-tabletop-sheet.is-pinned { z-index: 19; }
-.atlas-tabletop-sheet__pin svg { width: 16px; height: 16px; }
+.atlas-tabletop-sheet__head {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; flex-shrink: 0;
+  padding: 8px 8px 0 12px;
+  background: var(--background-secondary);
+  border-bottom: 1px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 10%, transparent);
+}
+.atlas-tabletop-sheet__tabs {
+  display: flex; align-items: flex-end; gap: 2px; flex: 1; min-width: 0;
+}
+.atlas-tabletop-sheet button.atlas-tabletop-sheet__tab {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+  height: 34px; padding: 0 12px; margin: 0 0 -1px 0;
+  border: 1px solid transparent; border-bottom: none;
+  border-radius: 10px 10px 0 0;
+  background: transparent; box-shadow: none;
+  color: var(--text-muted); font-family: var(--font-interface); font-size: var(--font-ui-smaller, 12px); font-weight: var(--font-medium, 500);
+  white-space: nowrap; cursor: pointer;
+  transition: background 100ms cubic-bezier(0.4, 0, 0.2, 1), color 100ms cubic-bezier(0.4, 0, 0.2, 1), border-color 100ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.atlas-tabletop-sheet button.atlas-tabletop-sheet__tab:first-child { border-top-left-radius: 12px; }
+.atlas-tabletop-sheet button.atlas-tabletop-sheet__tab:hover:not(.atlas-active) {
+  background: var(--background-modifier-hover); color: var(--text-normal);
+}
+.atlas-tabletop-sheet button.atlas-tabletop-sheet__tab:focus-visible {
+  outline: 2px solid var(--text-accent); outline-offset: -2px;
+}
+.atlas-tabletop-sheet button.atlas-tabletop-sheet__tab.atlas-active {
+  background: var(--background-primary); color: var(--text-normal); font-weight: var(--font-semibold, 600);
+  border-color: color-mix(in oklch, var(--mono-100, var(--text-normal)) 12%, transparent);
+}
+.atlas-tabletop-sheet__tab-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
+.atlas-tabletop-sheet__tab-icon svg { width: 14px; height: 14px; }
+.atlas-tabletop-sheet button.atlas-tabletop-sheet__tab.atlas-active .atlas-tabletop-sheet__tab-icon { color: var(--interactive-accent); }
+.atlas-tabletop-sheet__tab-label { overflow: hidden; text-overflow: ellipsis; }
+.atlas-tabletop-sheet__actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; padding-bottom: 6px; }
+.atlas-tabletop-sheet__pin,
+.atlas-tabletop-sheet__close {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 28px; height: 28px; padding: 0; border-radius: var(--radius-m, 8px);
+  color: var(--text-muted);
+}
+.atlas-tabletop-sheet__close {
+  border-top-right-radius: max(var(--radius-m, 8px), calc(var(--atlas-panel-inner-radius, 22.5px) - 8px));
+}
+.atlas-tabletop-sheet__pin:hover,
+.atlas-tabletop-sheet__close:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.atlas-tabletop-sheet__pin svg,
+.atlas-tabletop-sheet__close svg { width: 16px; height: 16px; }
 .atlas-tabletop-sheet__pin.is-active { color: var(--interactive-accent); }
 .atlas-tabletop-sheet__pin.is-active svg { fill: currentColor; }
-.atlas-tabletop-sheet__head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 6px 14px; }
-.atlas-tabletop-sheet__name { flex: 1; min-width: 0; margin: 0; font-size: var(--font-ui-large); overflow-wrap: anywhere; }
-.atlas-tabletop-sheet__close svg { width: 16px; height: 16px; }
-.atlas-tabletop-sheet__notice { margin: 0 14px 6px; padding: 6px 8px; border-radius: var(--radius-s); background: color-mix(in oklch, var(--text-error) 14%, transparent); color: var(--text-error); }
+.atlas-tabletop-sheet__name { flex-shrink: 0; margin: 0; padding: 12px 14px 4px; font-size: var(--font-ui-large); font-weight: var(--font-semibold); overflow-wrap: anywhere; }
+.atlas-tabletop-sheet__name[hidden] { display: none; }
+.atlas-tabletop-sheet__log { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; padding: 8px; }
+.atlas-tabletop-sheet__log[hidden] { display: none; }
+.atlas-tabletop-sheet__notice { margin: 8px 14px 4px; padding: 6px 8px; border-radius: var(--radius-s); background: color-mix(in oklch, var(--text-error) 14%, transparent); color: var(--text-error); }
 .atlas-tabletop-sheet__notice[hidden] { display: none; }
-.atlas-tabletop-sheet__body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 14px; user-select: text; }
+.atlas-tabletop-sheet__body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; padding: 8px 14px 14px; user-select: text; }
+.atlas-tabletop-sheet__body[hidden] { display: none; }
 .atlas-tabletop-sheet__body p { margin: 4px 0; line-height: 1.45; }
-.atlas-tabletop-sheet__card { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 14px; user-select: text; }
+.atlas-tabletop-sheet__card { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 14px 14px; user-select: text; }
 .atlas-tabletop-sheet__card[hidden] { display: none; }
 .atlas-tabletop-sheet__card.is-drawing { visibility: hidden; }
 .atlas-tabletop-sheet__subtitle { color: var(--text-muted); font-style: italic; }
 .atlas-tabletop-sheet__label { font-weight: var(--font-semibold); }
-.atlas-tabletop-sheet__empty { padding: 16px 0; text-align: center; color: var(--text-muted); }
+.atlas-tabletop-sheet__empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px 8px; text-align: center; color: var(--text-faint); }
 .atlas-tabletop-sheet__stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 8px 0; }
 .atlas-tabletop-sheet__stat { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .atlas-tabletop-sheet__stat-name { font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); color: var(--text-muted); }
@@ -1656,12 +2029,8 @@ body.atlas-tabletop-player-window .view-header {
 .atlas-tabletop-no-webgl strong { color: var(--text-normal); font-size: var(--font-ui-large); }
 .atlas-tabletop-no-webgl p { max-width: 36em; margin: 0; }
 
-/* The lighting menu: its choices, then ambient light and the two extra looks. */
-.atlas-tabletop-lighting-options {
-  min-width: 260px;
-}
-
-.atlas-tabletop-lighting-extra {
+/* A dropdown menu's settings under its choices, in a grey section (the Background menu's). */
+.atlas-tabletop-menu-extra {
   display: flex;
   flex-direction: column;
   gap: var(--size-4-2);
@@ -1669,41 +2038,321 @@ body.atlas-tabletop-player-window .view-header {
   border-top: 1px solid var(--background-modifier-border);
 }
 
+/* The Background menu: a dropdown with its sliders; it scrolls inside when the board is too short for it. */
+.atlas-tabletop-ground-options {
+  min-width: 320px;
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The painted-background chooser: a button that reads as Atlas's select (picture, name, up/down chevron), and the grid it
+   opens over the board (Atlas's dropdown surface) with a thumbnail and name for each background. */
+.atlas-tabletop-painted-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 190px;
+  height: var(--input-height, 30px);
+  padding: 0 6px 0 4px;
+  font: inherit;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+  background: var(--interactive-normal, var(--background-modifier-form-field));
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  box-shadow: var(--input-shadow, none);
+  cursor: pointer;
+  transition: background-color 0.1s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.atlas-tabletop-painted-trigger:hover { background: var(--interactive-hover, var(--background-modifier-hover)); }
+.atlas-tabletop-painted-trigger:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.atlas-tabletop-painted-trigger.is-empty .atlas-tabletop-painted-trigger__label { color: var(--text-muted); }
+.atlas-tabletop-painted-trigger__thumb {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  border-radius: var(--radius-s, 4px);
+  background: var(--background-modifier-border);
+}
+.atlas-tabletop-painted-trigger__thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.atlas-tabletop-painted-trigger__label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.atlas-tabletop-painted-trigger__chevron { flex: none; display: flex; color: var(--text-muted); }
+
+.atlas-tabletop-painted-popup.atlas-tabletop-painted-popup {
+  position: absolute;
+  z-index: 10000;
+  pointer-events: auto;
+  display: grid;
+  grid-auto-rows: max-content;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 4px;
+  align-content: start;
+  width: 336px;
+  max-width: calc(100vw - 16px);
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.atlas-tabletop-painted-popup[hidden] { display: none; }
+.atlas-tabletop-painted-popup__empty { grid-column: 1 / -1; margin: 8px; font-size: var(--font-ui-small); color: var(--text-muted); }
+.atlas-tabletop-painted-popup .atlas-tabletop-painted-option {
+  height: auto;
+  min-height: 0;
+  line-height: 1.3;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  font: inherit;
+  color: var(--text-normal);
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  box-shadow: none;
+  cursor: pointer;
+  overflow: hidden;
+  transition: background-color 0.1s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.atlas-tabletop-painted-option:hover { background: var(--background-modifier-hover); }
+.atlas-tabletop-painted-option:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+.atlas-tabletop-painted-option[aria-selected="true"] { background: var(--background-modifier-active-hover); }
+.atlas-tabletop-painted-option__thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: var(--radius-s, 6px);
+  background: var(--background-modifier-border);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+.atlas-tabletop-painted-option__thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* The add tile: the thumbnail's frame, dashed and empty, with a plus in the middle. */
+.atlas-tabletop-painted-option--add .atlas-tabletop-painted-option__thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1.5px dashed var(--background-modifier-border-hover, var(--background-modifier-border));
+  box-sizing: border-box;
+}
+.atlas-tabletop-painted-option--add:hover .atlas-tabletop-painted-option__thumb { color: var(--text-normal); border-color: var(--interactive-accent); }
+.atlas-tabletop-painted-option--add .atlas-tabletop-painted-option__name { color: var(--text-muted); }
+.atlas-tabletop-painted-option[aria-selected="true"] .atlas-tabletop-painted-option__thumb { outline-color: var(--interactive-accent); }
+.atlas-tabletop-painted-option__check {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-on-accent, #fff);
+  background: var(--interactive-accent);
+  border-radius: 9999px;
+}
+.atlas-tabletop-painted-option[aria-selected="true"] .atlas-tabletop-painted-option__check { display: flex; }
+/* Up to two lines inside the tile, then an ellipsis: stretched to the tile's width, as Obsidian's button centres its children. */
+.atlas-tabletop-painted-option__name {
+  align-self: stretch;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--font-ui-smaller);
+  text-align: center;
+}
+
 /* The right-click row of a die: advantage and disadvantage under its colours. */
 .atlas-tabletop-dice-edges {
   margin-top: var(--size-4-2);
 }
 
-/* The turn banner: flashes at the top of the board when the turn passes, then fades. */
-.atlas-tabletop-turn-banner {
+/* Atlas 0.18's turn banner (initiative/banner/turn-banner.scss, compiled values): a capsule centred above the toolbar that names
+   whose turn it is for a moment, and a fight's start and end as words between two rules. The players' banner (the player window's
+   centre, dimmed table) is Atlas's player window's, not the board's. */
+.atlas-tabletop-atlas .atlas-bottom-toolbar-row__above {
   position: absolute;
-  top: 12%;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: var(--size-4-2, 8px) var(--size-4-6, 24px);
-  border-radius: var(--radius-xl, 16px);
-  background: color-mix(in oklch, var(--background-primary, #1c1c1c) 88%, transparent);
-  border: 1.5px solid #f5b73d;
-  color: var(--text-normal, #eee);
-  font-size: var(--font-ui-large, 18px);
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.02em;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  justify-content: center;
   pointer-events: none;
-  z-index: 6;
-  box-shadow: var(--shadow-l);
-  animation: atlas-tabletop-turn-banner 2.4s ease-out forwards;
 }
 
-@keyframes atlas-tabletop-turn-banner {
-  0% { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(0.96); }
-  12% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-  70% { opacity: 1; }
-  100% { opacity: 0; }
+.atlas-tabletop-atlas .atlas-turn-banner {
+  background: var(--background-primary);
+  border: 1.5px solid color-mix(in oklch, var(--mono-100) 18%, transparent);
+  box-shadow: var(--shadow-l);
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  box-sizing: border-box;
+  max-width: min(360px, calc(100% - 2 * 16px));
+  transform-origin: 50% 100%;
+  pointer-events: none;
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  position: relative;
+  --atlas-turn-banner-flash: var(--interactive-accent);
+}
+
+/* As it appears its border flashes, in the combatant's colour, else the accent. */
+.atlas-tabletop-atlas .atlas-turn-banner::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border: 2px solid var(--atlas-turn-banner-flash);
+  border-radius: inherit;
+  box-shadow: inset 0 0 12px var(--atlas-turn-banner-flash);
+  opacity: 0;
+  pointer-events: none;
+  animation: atlas-turn-banner-flash 0.9s ease-out both;
+}
+
+@keyframes atlas-turn-banner-flash {
+  0%, 33%, 66% { opacity: 1; }
+  16%, 50%, 100% { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .atlas-tabletop-turn-banner { animation: atlas-tabletop-turn-banner-still 2.4s linear forwards; }
-  @keyframes atlas-tabletop-turn-banner-still { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+  .atlas-tabletop-atlas .atlas-turn-banner::before { animation: none; }
+}
+
+.atlas-tabletop-atlas .atlas-turn-banner__portrait {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+}
+
+.atlas-tabletop-atlas .atlas-turn-banner__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-inline-end: 12px;
+}
+
+.atlas-tabletop-atlas .atlas-turn-banner--text .atlas-turn-banner__text { padding-inline: 12px; }
+
+.atlas-tabletop-atlas .atlas-turn-banner__eyebrow {
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.atlas-tabletop-atlas .atlas-turn-banner__eyebrow--round { color: var(--text-accent); }
+
+.atlas-tabletop-atlas .atlas-turn-banner__title {
+  max-width: 240px;
+  overflow: hidden;
+  font-size: var(--font-ui-medium);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A fight's own banner, as a game titles a moment: no capsule, the sentence between two hairline rules that fade outward, over a
+   soft shade that reads on any map. Red rules as a fight starts, pale gold as it ends. */
+.atlas-tabletop-atlas .atlas-turn-banner.atlas-turn-banner--fight {
+  --atlas-fight-banner-accent: #d8c396;
+  gap: 12px;
+  width: max-content;
+  max-width: min(560px, calc(100% - 2 * 16px));
+  padding: 12px 24px;
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  color: #f2ead9;
+  isolation: isolate;
+}
+
+.atlas-tabletop-atlas .atlas-turn-banner.atlas-turn-banner--fight::before {
+  inset: -16px -32px;
+  z-index: -1;
+  border: none;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(0 0 0 / 0.66), rgb(0 0 0 / 0.5) 40%, rgb(0 0 0 / 0.22) 72%, transparent);
+  box-shadow: none;
+  opacity: 1;
+  animation: atlas-fight-banner-shade 0.9s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.atlas-tabletop-atlas .atlas-turn-banner.atlas-turn-banner--fight.atlas-turn-banner--leaving { animation: atlas-fight-banner-out 0.7s ease-in both; }
+.atlas-tabletop-atlas .atlas-turn-banner.atlas-turn-banner--fight.atlas-turn-banner--leaving .atlas-fight-banner__title { animation: atlas-fight-banner-title-out 0.7s ease-in both; }
+
+.atlas-tabletop-atlas .atlas-turn-banner--fight-start { --atlas-fight-banner-accent: var(--atlas-theme-red, #e0574f); }
+.atlas-tabletop-atlas .atlas-turn-banner--fight-start .atlas-fight-banner__title {
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.9), 0 0 18px color-mix(in srgb, var(--atlas-fight-banner-accent) 45%, transparent);
+}
+
+.atlas-tabletop-atlas .atlas-fight-banner__title {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--atlas-theme-heading-font, var(--font-interface));
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.9);
+  animation: atlas-fight-banner-title 1s 80ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* Each rule fades towards its outer end and draws outward from the words. */
+.atlas-tabletop-atlas .atlas-fight-banner__rule {
+  flex: 0 0 72px;
+  height: 1px;
+  animation: atlas-fight-banner-rule 1.1s 0.2s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.atlas-tabletop-atlas .atlas-fight-banner__rule--before {
+  background: linear-gradient(to left, var(--atlas-fight-banner-accent), transparent);
+  transform-origin: 100% 50%;
+}
+
+.atlas-tabletop-atlas .atlas-fight-banner__rule--after {
+  background: linear-gradient(to right, var(--atlas-fight-banner-accent), transparent);
+  transform-origin: 0 50%;
+}
+
+@keyframes atlas-fight-banner-shade { 0% { opacity: 0; transform: scaleX(0.6); } }
+@keyframes atlas-fight-banner-title { 0% { opacity: 0; letter-spacing: 0.32em; filter: blur(8px); } }
+@keyframes atlas-fight-banner-rule { 0% { opacity: 0; transform: scaleX(0); } }
+@keyframes atlas-fight-banner-out { to { opacity: 0; filter: blur(4px); } }
+@keyframes atlas-fight-banner-title-out { to { letter-spacing: 0.14em; } }
+@keyframes atlas-fight-banner-fade { 0% { opacity: 0; } }
+@keyframes atlas-fight-banner-out-still { to { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-tabletop-atlas .atlas-turn-banner.atlas-turn-banner--fight,
+  .atlas-tabletop-atlas .atlas-turn-banner.atlas-turn-banner--fight::before,
+  .atlas-tabletop-atlas .atlas-fight-banner__title,
+  .atlas-tabletop-atlas .atlas-fight-banner__rule { animation: atlas-fight-banner-fade 0.2s ease-out both; }
+
+  .atlas-tabletop-atlas .atlas-turn-banner.atlas-turn-banner--fight.atlas-turn-banner--leaving,
+  .atlas-tabletop-atlas .atlas-turn-banner--fight.atlas-turn-banner--leaving .atlas-fight-banner__title { animation: atlas-fight-banner-out-still 0.2s ease-in both; }
 }
 
 /* The bar over the board while a group of tokens is selected: how many, rotate, hurt or heal, let go. */
@@ -1806,33 +2455,17 @@ body.atlas-tabletop-player-window .view-header {
   padding: 0 2px;
 }
 
-/* The wall edges choice in the board settings: three buttons side by side, the chosen one filled. */
-.atlas-tabletop-palette__choices {
-  display: inline-flex;
-  margin-left: auto;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
-  overflow: hidden;
+/* A field whose control takes the menu's width under its label (the Background menu's tint presets). */
+.atlas-tabletop-palette__field--stacked {
+  flex-direction: column;
+  align-items: stretch;
 }
 
-.atlas-tabletop-palette__choice {
-  padding: 2px 10px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-  color: var(--text-normal);
-  font-size: var(--font-ui-small);
-  cursor: pointer;
-}
-
-.atlas-tabletop-palette__choice + .atlas-tabletop-palette__choice {
-  border-left: 1px solid var(--background-modifier-border);
-}
-
-.atlas-tabletop-palette__choice.is-active {
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
+/* The liquid's tint presets in the Background menu: the menu's width under their label, six to a row. */
+.atlas-tabletop-atlas .atlas-swatch-grid.atlas-tabletop-ground-tints {
+  width: 100%;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
 }
 
 /* The chip that says whose point of view the board is shown from, and stops it. */
@@ -1912,6 +2545,10 @@ body.atlas-tabletop-player-window .view-header {
 
 /* The board's modes: a tool of the other mode is not on the bar. */
 .atlas-tabletop-off-mode { display: none !important; }
+/* Cinematic mode: the bar keeps the mode switch, the live toggle in the end slot, and the command button. */
+.atlas-tabletop-bar--cinematic > :not(.atlas-tabletop-modes):not(.atlas-tabletop-extensions):not(.atlas-tabletop-command) { display: none !important; }
+.atlas-tabletop-bar--cinematic .atlas-tabletop-extensions > :not(.atlas-tabletop-cinema-tools) { display: none !important; }
+.atlas-tabletop-command[hidden] { display: none !important; }
 /* The paint tool's materials. */
 .atlas-tabletop-paint-options { width: 300px; max-height: 360px; overflow-y: auto; padding: 8px; }
 .atlas-tabletop-paint-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; margin-top: 6px; }
@@ -2044,3 +2681,619 @@ body.atlas-tabletop-player-window .view-header {
 .atlas-tabletop-spellcard .atlas-tabletop-spellabout__name { padding-right: 30px; }
 .atlas-tabletop-spellcard.is-folded { width: auto; max-height: none; overflow: visible; padding: 2px; border-radius: 10px; }
 .atlas-tabletop-spellcard.is-folded .atlas-tabletop-spellcard__toggle { float: none; margin: 0; height: 32px; padding: 0 10px; font-weight: 500; }
+
+/* A cast spell's card by the pointer, with Ctrl over it (board.ts): as a creature's stat block on hover. */
+.atlas-tabletop-spellcard.is-hover { position: absolute; top: 0; left: 0; z-index: 9; pointer-events: none; max-width: min(360px, calc(100% - 16px)); max-height: 60%; overflow: hidden; }
+
+/* The Materials tab's Defaults (gallery.ts): the material each kind of wall wears when none is painted on it. */
+.atlas-tabletop-defaults { margin: 4px 0 10px; border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 6px 10px; }
+.atlas-tabletop-defaults > summary { cursor: pointer; font-weight: 600; }
+.atlas-tabletop-defaults__rows { display: grid; gap: 6px; margin-top: 6px; }
+.atlas-tabletop-defaults__row { display: grid; grid-template-columns: 28px 1fr minmax(0, 1.4fr); align-items: center; gap: 8px; }
+.atlas-tabletop-defaults__thumb { width: 28px; height: 28px; border-radius: 4px; overflow: hidden; background: var(--background-secondary); }
+.atlas-tabletop-defaults__thumb img { width: 100%; height: 100%; object-fit: cover; }
+.atlas-tabletop-defaults__row select { min-width: 0; width: 100%; }
+
+/* The web player's sound control: a speaker button in the board's top-right corner that opens a volume slider and Mute. */
+.atlas-tabletop-sound { position: absolute; top: 10px; right: 10px; z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.atlas-tabletop-sound__button { width: 36px; height: 36px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #2a2a2a; color: #fff; border: 0.75px solid rgba(255, 255, 255, 0.4); cursor: pointer; }
+.atlas-tabletop-sound__button:hover { border-color: rgba(255, 255, 255, 0.7); }
+/* A sound in the settings list that is the player's own file. */
+.tabletop-sound-custom { color: var(--text-accent); font-size: var(--font-ui-smaller); margin-right: 4px; }
+.atlas-tabletop-sound__button svg { width: 20px; height: 20px; }
+.atlas-tabletop-sound__button .cross { display: none; }
+.atlas-tabletop-sound__button.is-muted .cross { display: inline; }
+.atlas-tabletop-sound__button.is-muted .wave { display: none; }
+.atlas-tabletop-sound__panel { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; background: #2a2a2a; color: #fff; border: 0.75px solid rgba(255, 255, 255, 0.4); font-size: 13px; }
+.atlas-tabletop-sound__panel[hidden] { display: none; }
+.atlas-tabletop-sound__volume { width: 110px; }
+.atlas-tabletop-sound__mute { display: flex; align-items: center; cursor: pointer; }
+/* On a short board the layers ruler (centred, up to 430px tall) would reach the top-right corner: the control moves to the left. */
+@media (max-height: 560px) { .atlas-tabletop-sound { right: auto; left: 10px; align-items: flex-start; } }
+
+/* The cinema look over a board: letterbox bars and a black fade, above every other overlay, taking no pointer events. */
+.tabletop-cinema {
+  position: absolute;
+  inset: 0;
+  z-index: 200;
+  pointer-events: none;
+  overflow: hidden;
+}
+.tabletop-cinema__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: #000;
+}
+.tabletop-cinema__bar[hidden] { display: none; }
+.tabletop-cinema__bar--top { top: 0; }
+.tabletop-cinema__bar--bottom { bottom: 0; }
+/* The players' picture held over their stage while the board changes underneath (below the cinema layer). */
+.tabletop-cinema__hold {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 100;
+  pointer-events: none;
+}
+.tabletop-cinema__fade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+}
+/* The Roll dice button of a player's board during a cutscene: just above the bottom bar, above the cinema layer, the one thing there to press. */
+.tabletop-cinema-roll {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 210;
+  pointer-events: auto;
+}
+.tabletop-cinema-roll[hidden] { display: none; }
+.tabletop-cinema-roll__button {
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 0.75px solid rgba(255, 255, 255, 0.4);
+  background: #2a2a2a;
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+.tabletop-cinema-roll__button:hover { background: #3a3a3a; }
+
+/* Cutscene authoring: the gallery of a scene's cutscenes, the timeline strip above the toolbar, the preview controls. */
+.tabletop-gallery,
+.tabletop-timeline,
+.tabletop-preview,
+.tabletop-run,
+.tabletop-menu {
+  background: var(--background-primary);
+  color: var(--text-normal);
+  border: 1.5px solid color-mix(in oklch, var(--mono-100, var(--text-normal)) 18%, transparent);
+  border-radius: var(--radius-l, 12px);
+  box-shadow: var(--shadow-l);
+  font-size: var(--font-ui-small, 13px);
+}
+.tabletop-gallery {
+  position: absolute;
+  left: 16px;
+  bottom: 84px;
+  width: 360px;
+  max-height: 60%;
+  overflow-y: auto;
+  /* Above the cinema bars (200): the controls are never under a bar. */
+  z-index: 210;
+  padding: 8px;
+}
+.tabletop-gallery__head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.tabletop-gallery__title { flex: 1; font-weight: var(--font-semibold, 600); }
+.tabletop-gallery__list { display: flex; flex-direction: column; gap: 6px; }
+.tabletop-gallery__empty { color: var(--text-muted); padding: 6px 2px; }
+.tabletop-gallery__row {
+  display: grid;
+  /* One line: the name (double-click renames it), how many shots, and the icon buttons, which never wrap. */
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 2px 8px;
+  align-items: center;
+  padding: 6px;
+  border-radius: var(--radius-m, 8px);
+  background: var(--background-secondary);
+}
+.tabletop-gallery__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--font-semibold, 600); cursor: text; user-select: none; }
+.tabletop-gallery__count { white-space: nowrap; }
+.tabletop-gallery__count { color: var(--text-muted); font-size: var(--font-ui-smaller, 12px); }
+.tabletop-gallery__row--empty .tabletop-gallery__count { color: var(--text-error); }
+.tabletop-gallery__actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; }
+.tabletop-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0 !important; flex: none; }
+.tabletop-icon-button.mod-cta { color: var(--text-on-accent); background: var(--interactive-accent); }
+.tabletop-icon-button.mod-cta:hover:not(:disabled) { background: var(--interactive-accent-hover); }
+.tabletop-icon-button.is-active { color: var(--text-accent); }
+.tabletop-icon-button svg { width: 16px; height: 16px; }
+.tabletop-gallery__actions button,
+.tabletop-gallery__head button,
+.tabletop-timeline__head button,
+.tabletop-preview button,
+.tabletop-run button { height: 26px; padding: 0 10px; }
+.tabletop-gallery__actions button:disabled,
+.tabletop-timeline__head button:disabled,
+.tabletop-preview button:disabled,
+.tabletop-run button:disabled { opacity: 0.45; cursor: not-allowed; }
+.tabletop-gallery__ask { color: var(--text-error); }
+.tabletop-gallery__settings { display: flex; flex-direction: column; gap: 6px; padding: 6px 2px 8px; margin-bottom: 6px; border-bottom: 1px solid var(--background-modifier-border); }
+.tabletop-gallery__field { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tabletop-gallery__field input[type='number'] { width: 70px; }
+
+.tabletop-timeline {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 84px;
+  z-index: 210;
+  display: flex;
+  flex-direction: column;
+}
+.tabletop-timeline[hidden],
+.tabletop-preview[hidden],
+.tabletop-run[hidden] { display: none; }
+.tabletop-timeline__head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+.tabletop-timeline__title { font-weight: var(--font-semibold, 600); }
+.tabletop-timeline__hint { flex: 1; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabletop-timeline__scroll { overflow-x: auto; overflow-y: hidden; border-top: 1px solid var(--background-modifier-border); cursor: copy; }
+.tabletop-timeline__track { position: relative; height: 124px; min-width: 100%; }
+/* What each shot sees, under its marker. */
+.tabletop-timeline__thumb {
+  position: absolute;
+  top: 60px;
+  width: 96px;
+  margin-left: -48px;
+  border-radius: var(--radius-s, 4px);
+  overflow: hidden;
+  border: 2px solid transparent;
+  background: var(--background-secondary);
+  cursor: pointer;
+  z-index: 1;
+}
+.tabletop-timeline__thumb:hover { z-index: 3; border-color: var(--interactive-accent); }
+.tabletop-timeline__thumb img { display: block; width: 100%; height: auto; pointer-events: none; }
+.tabletop-timeline__thumb--none { height: 54px; display: flex; align-items: center; justify-content: center; padding: 2px 4px; font-size: var(--font-ui-smaller, 12px); color: var(--text-muted); text-align: center; overflow: hidden; }
+.tabletop-timeline__thumb.is-current { z-index: 2; border-color: var(--interactive-accent); }
+.tabletop-timeline__shot.is-current { box-shadow: 0 0 0 3px var(--background-primary), 0 0 0 5px var(--interactive-accent); }
+/* A run's strip: shots are clicked to cut to them; nothing is added. */
+.tabletop-timeline--run .tabletop-timeline__scroll { cursor: default; }
+.tabletop-timeline--run .tabletop-timeline__shot { cursor: pointer; }
+.tabletop-run.tabletop-run--with-timeline,
+.tabletop-preview.tabletop-preview--with-timeline { bottom: 260px; }
+.tabletop-timeline--previewing .tabletop-timeline__scroll { cursor: default; }
+.tabletop-timeline--previewing .tabletop-timeline__shot { cursor: pointer; }
+.tabletop-timeline--previewing .tabletop-timeline__preview,
+.tabletop-timeline--previewing .tabletop-timeline__done { display: none; }
+.tabletop-gallery__actions .tabletop-icon-button.is-disabled { opacity: 0.45; cursor: not-allowed; }
+.tabletop-timeline__tick {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-left: 1px solid var(--background-modifier-border);
+  padding: 2px 0 0 3px;
+  font-size: 10px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+/* The transition into a shot: its name over a line from the shot before, fade solid, cut dashed, move green. */
+.tabletop-timeline__link {
+  position: absolute;
+  top: 24px;
+  height: 14px;
+  box-sizing: content-box;
+  border-bottom: 3px solid var(--interactive-accent);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+  text-align: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+.tabletop-timeline__link--cut { border-bottom-style: dashed; border-bottom-color: var(--text-muted); }
+.tabletop-timeline__link--move { border-bottom-color: var(--color-green, #44cf6e); }
+.tabletop-timeline__shot {
+  position: absolute;
+  top: 28px;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent, #fff);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: var(--font-semibold, 600);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.tabletop-timeline__shot--keyframe { border-radius: 4px; transform: rotate(45deg); }
+.tabletop-timeline__shot--keyframe { background: var(--color-orange, #e8a33d); }
+.tabletop-timeline__shot--other { background: var(--color-purple, #b86ee0); }
+.tabletop-timeline__shot.is-dragging { cursor: grabbing; opacity: 0.85; }
+
+.tabletop-preview,
+.tabletop-run {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  z-index: 210;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+.tabletop-preview__label,
+.tabletop-run__label { min-width: 90px; text-align: center; font-weight: var(--font-semibold, 600); }
+
+.tabletop-menu {
+  position: absolute;
+  z-index: 300;
+  min-width: 190px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+.tabletop-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 4px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--text-normal);
+  text-align: left;
+  border-radius: var(--radius-s, 4px);
+}
+.tabletop-menu__item:hover:not(:disabled) { background: var(--background-modifier-hover); }
+.tabletop-menu__item:disabled { opacity: 0.45; cursor: not-allowed; }
+.tabletop-menu__tick { width: 16px; text-align: center; }
+
+/*
+ * The ported Atlas UI follows Atlas 0.14 and is styled by 0.14's stylesheet (dialog header row, import list, labelled
+ * switch). The palette's options are a plain scrolling column as in 0.14: that one rule is Atlas's own there, restated
+ * so a 0.13 Atlas (which wrapped them in its overlay scroll) still scrolls them.
+ */
+.atlas-vtt-plugin .atlas-command-palette-options { flex: 1; min-height: 0; overflow-y: auto; }
+
+/*
+ * Atlas 0.15's floating UI joins Atlas's host under <body>; with no Atlas host the copied panels make Tabletop's own
+ * (src/atlasPort/shims/portalHost.ts). Atlas's rule for its host while it holds a dialog, restated for that one.
+ */
+.atlas-tabletop-portal-host.atlas-portal-host--dialog .tooltip-content { display: none; }
+
+/*
+ * Atlas's shortcut help as the copies have it (Atlas 0.15/0.16's card, src/app/onboarding/onboarding.scss, its tokens
+ * resolved): Atlas 0.17 redrew its help and dropped these rules, so they are restated for the board's copy.
+ */
+.atlas-hotkey-help { position: fixed; inset: 0; z-index: 10700; pointer-events: auto; display: grid; place-items: center; padding: 16px; background: var(--background-modifier-cover); }
+.atlas-hotkey-help-card {
+  --atlas-onboarding-control-radius: var(--radius-m);
+  --atlas-onboarding-padding: 24px;
+  box-sizing: border-box; width: min(1120px, 100%); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; overflow-y: auto;
+  color: var(--text-normal); background: var(--background-primary); border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-xl); box-shadow: var(--shadow-l); padding: var(--atlas-onboarding-padding);
+}
+.atlas-hotkey-help-card h2, .atlas-hotkey-help-card h3 { margin: 0 0 12px; font-size: var(--font-ui-medium); font-weight: var(--font-semibold); }
+.atlas-hotkey-help-card p { margin: 0 0 16px; font-size: var(--font-ui-small); line-height: 1.5; color: var(--text-muted); }
+.atlas-hotkey-help-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 8px; flex-shrink: 0; }
+.atlas-hotkey-help-header h2 { margin: 0; font-size: var(--font-ui-large); }
+.atlas-hotkey-help-list { columns: 3 300px; column-gap: 40px; column-fill: balance; flex-shrink: 0; }
+.atlas-hotkey-help-list section { min-width: 0; break-inside: avoid; margin-bottom: 24px; }
+.atlas-hotkey-help-list section > h3 { padding-bottom: 6px; border-bottom: 1px solid var(--background-modifier-border); }
+.atlas-hotkey-help-list h3 { margin-bottom: 8px; }
+/* Each row sizes itself: one long key (a Tabletop row's) never squeezes the other rows' names; keys wrap past 60%. */
+.atlas-hotkey-help-list dl { display: block; margin: 0; font-size: var(--font-ui-medium); line-height: 1.4; }
+.atlas-hotkey-help-list dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 2px 0; }
+.atlas-hotkey-help-list dt { flex: 1 1 auto; min-width: 0; }
+.atlas-hotkey-help-list dd { flex: 0 1 auto; max-width: 60%; margin: 0; text-align: right; color: var(--text-muted); font-size: var(--font-ui-small); }
+.atlas-hotkey-help-list kbd { font-size: var(--font-ui-medium); color: var(--text-muted); overflow-wrap: anywhere; }
+@media (max-width: 768px) { .atlas-hotkey-help-list { columns: 1; } }
+/* When one of the board's own keys applies ("while dragging", "Shapes tool"), under its name. */
+.atlas-hotkey-help-list .atlas-tabletop-key-when { display: block; font-size: var(--font-ui-smaller); color: var(--text-faint); }
+
+/* The Shapes tool's panel (Edit mode): what a click does now, the picked corner's height, and the shape's actions. */
+.atlas-tabletop-shapes-panel { position: absolute; left: 12px; bottom: 84px; z-index: 30; width: 260px; padding: 10px 12px; border-radius: 10px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-s); font-size: var(--font-ui-small); display: flex; flex-direction: column; gap: 8px; }
+.atlas-tabletop-shapes-panel[hidden] { display: none; }
+.atlas-tabletop-shapes-panel__title { font-weight: var(--font-semibold); }
+.atlas-tabletop-shapes-panel__hint { color: var(--text-muted); line-height: 1.35; }
+.atlas-tabletop-shapes-panel__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.atlas-tabletop-shapes-panel__row input { width: 80px; }
+.atlas-tabletop-shapes-panel__buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.atlas-tabletop-shapes-panel__buttons button[hidden] { display: none; }
+
+/* The veil while a board's map loads (loadingOverlay.ts): the board blurred behind, a bar and the time left. It never
+   takes the pointer. */
+.atlas-tabletop-loading { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; pointer-events: none; opacity: 0; backdrop-filter: blur(0px); -webkit-backdrop-filter: blur(0px); background: color-mix(in srgb, var(--background-primary, #1e1e1e) 0%, transparent); transition: opacity 0.35s ease, backdrop-filter 0.35s ease, -webkit-backdrop-filter 0.35s ease, background-color 0.35s ease; }
+.atlas-tabletop-loading[hidden] { display: none; }
+.atlas-tabletop-loading.is-shown { opacity: 1; backdrop-filter: blur(10px) saturate(0.85); -webkit-backdrop-filter: blur(10px) saturate(0.85); background: color-mix(in srgb, var(--background-primary, #1e1e1e) 28%, transparent); }
+.atlas-tabletop-loading__card { width: min(320px, calc(100% - 32px)); padding: 14px 16px; border-radius: 12px; background: color-mix(in srgb, var(--background-primary, #1e1e1e) 82%, transparent); border: 1px solid var(--background-modifier-border, rgba(255, 255, 255, 0.12)); box-shadow: var(--shadow-l, 0 8px 24px rgba(0, 0, 0, 0.35)); display: flex; flex-direction: column; gap: 10px; color: var(--text-normal, #ddd); font-size: var(--font-ui-small, 13px); }
+.atlas-tabletop-loading__label { font-weight: 600; }
+.atlas-tabletop-loading__track { height: 6px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text-normal, #ddd) 14%, transparent); }
+.atlas-tabletop-loading__fill { height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0); border-radius: inherit; background: var(--interactive-accent, #7c6cf0); transition: transform 0.12s linear; }
+.atlas-tabletop-loading__detail { color: var(--text-muted, #999); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .atlas-tabletop-loading, .atlas-tabletop-loading__fill { transition: none; } }
+
+/* ── Painted backgrounds: the background editor ─────────────────────────────────────────────────────────────── */
+.atlas-tabletop-bg { display: grid; grid-template-columns: 176px minmax(0, 1fr) 248px; width: 100%; height: 100%; box-sizing: border-box; background: var(--background-primary, #1e1e1e); color: var(--text-normal, #ddd); font-size: var(--font-ui-small, 13px); outline: none; }
+.atlas-tabletop-bg [hidden] { display: none !important; }
+.atlas-tabletop-bg button, .atlas-tabletop-bg select, .atlas-tabletop-bg input[type="text"], .atlas-tabletop-bg input[type="number"] { height: 28px; padding: 0 10px; box-sizing: border-box; border-radius: var(--radius-s, 4px); border: 1px solid var(--background-modifier-border, #363636); background: var(--background-secondary-alt, #2b2b2b); color: var(--text-normal, #ddd); font: inherit; box-shadow: none; }
+.atlas-tabletop-bg button { cursor: pointer; }
+.atlas-tabletop-bg button:hover:not(:disabled) { background: var(--background-modifier-hover, rgba(255, 255, 255, 0.1)); }
+.atlas-tabletop-bg button:disabled, .atlas-tabletop-bg select:disabled { opacity: 0.4; cursor: default; }
+.atlas-tabletop-bg button.is-active { background: var(--interactive-accent, #7c5cff); border-color: var(--interactive-accent, #7c5cff); color: var(--text-on-accent, #fff); }
+.atlas-tabletop-bg button.mod-cta { background: var(--interactive-accent, #7c5cff); border-color: var(--interactive-accent, #7c5cff); color: var(--text-on-accent, #fff); }
+.atlas-tabletop-bg button.mod-warning { background: var(--color-red, #fb464c); border-color: var(--color-red, #fb464c); color: #fff; }
+.atlas-tabletop-bg input[type="range"] { margin: 0; accent-color: var(--interactive-accent, #7c5cff); }
+.atlas-tabletop-bg-left, .atlas-tabletop-bg-right { display: flex; flex-direction: column; min-height: 0; background: var(--background-secondary, #262626); }
+.atlas-tabletop-bg-left { border-right: 1px solid var(--background-modifier-border, #363636); }
+.atlas-tabletop-bg-right { border-left: 1px solid var(--background-modifier-border, #363636); overflow-y: auto; padding: 8px 10px 16px; gap: 10px; }
+.atlas-tabletop-bg-listhead { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; align-items: center; }
+.atlas-tabletop-bg-listhead button { flex: 1 1 auto; padding: 0 6px; }
+.atlas-tabletop-bg-ask { flex: 1 0 100%; color: var(--text-muted, #999); overflow-wrap: anywhere; }
+.atlas-tabletop-bg-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
+.atlas-tabletop-bg-card { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: var(--radius-m, 8px); border: 1px solid var(--background-modifier-border, #363636); background: var(--background-primary, #1e1e1e); cursor: pointer; }
+.atlas-tabletop-bg-card:hover { background: var(--background-modifier-hover, rgba(255, 255, 255, 0.08)); }
+.atlas-tabletop-bg-card.is-active { border-color: var(--interactive-accent, #7c5cff); box-shadow: 0 0 0 1px var(--interactive-accent, #7c5cff); }
+.atlas-tabletop-bg-card__thumb { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius-s, 4px); background: var(--background-modifier-border, #363636); image-rendering: pixelated; }
+.atlas-tabletop-bg-card__thumb:not([src]) { visibility: hidden; }
+.atlas-tabletop-bg-card__name { font-weight: var(--font-semibold, 600); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atlas-tabletop-bg-name-input { width: 100%; }
+.atlas-tabletop-bg-middle { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.atlas-tabletop-bg-unsaved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; background: color-mix(in srgb, var(--interactive-accent, #7c5cff) 22%, var(--background-primary, #1e1e1e)); border-bottom: 1px solid var(--interactive-accent, #7c5cff); }
+.atlas-tabletop-bg-unsaved span { flex: 1 1 auto; }
+.atlas-tabletop-bg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border-bottom: 1px solid var(--background-modifier-border, #363636); }
+.atlas-tabletop-bg-group { display: flex; align-items: center; gap: 0; }
+.atlas-tabletop-bg-group > button { border-radius: 0; margin-left: -1px; }
+.atlas-tabletop-bg-group > button:first-child { border-radius: var(--radius-s, 4px) 0 0 var(--radius-s, 4px); margin-left: 0; }
+.atlas-tabletop-bg-group > button:last-child { border-radius: 0 var(--radius-s, 4px) var(--radius-s, 4px) 0; }
+.atlas-tabletop-bg-heightgroup { gap: 10px; }
+.atlas-tabletop-bg-slider, .atlas-tabletop-bg-check { display: flex; align-items: center; gap: 6px; color: var(--text-muted, #999); }
+.atlas-tabletop-bg-slider input[type="range"] { width: 96px; }
+.atlas-tabletop-bg-status { margin-left: auto; color: var(--text-muted, #999); }
+.atlas-tabletop-bg-status.is-error { color: var(--text-error, #fb464c); }
+.atlas-tabletop-bg-status.is-dirty { color: var(--interactive-accent, #7c5cff); }
+.atlas-tabletop-bg-canvaswrap { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #14110f; }
+.atlas-tabletop-bg-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+.atlas-tabletop-bg-palette { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; max-height: 124px; overflow-y: auto; border-top: 1px solid var(--background-modifier-border, #363636); }
+.atlas-tabletop-bg-palette.is-props { flex-direction: column; flex-wrap: nowrap; max-height: 270px; }
+.atlas-tabletop-bg-brushes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.atlas-tabletop-bg-brushcard { display: grid; grid-template-columns: repeat(2, minmax(0, 300px)); gap: 5px 24px; padding: 8px; border-radius: var(--radius-m, 8px); background: var(--background-primary, #1e1e1e); border: 1px solid var(--background-modifier-border, #363636); }
+.atlas-tabletop-bg-brushcol { display: flex; flex-direction: column; gap: 5px; align-content: start; }
+.atlas-tabletop-bg-brushcard .atlas-tabletop-bg-pattern__head { grid-column: 1 / -1; justify-content: flex-start; gap: 12px; }
+.atlas-tabletop-bg-swatch { display: inline-flex; align-items: center; gap: 6px; }
+.atlas-tabletop-bg-swatch__dot { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, 0.5); flex: none; }
+.atlas-tabletop-bg-slot { display: flex; flex-direction: column; gap: 4px; }
+.atlas-tabletop-bg-slotpick { max-width: 150px; }
+.atlas-tabletop-bg-hint { margin: 0; color: var(--text-muted, #999); font-size: var(--font-ui-smaller, 12px); }
+.atlas-tabletop-bg-section { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--background-modifier-border, #363636); }
+.atlas-tabletop-bg-section__title { margin: 4px 0 0; font-size: var(--font-ui-small, 13px); font-weight: var(--font-semibold, 600); }
+.atlas-tabletop-bg-field { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 6px; }
+.atlas-tabletop-bg-field__label { color: var(--text-muted, #999); }
+.atlas-tabletop-bg-field input[type="color"] { width: 40px; height: 26px; padding: 0; border: 1px solid var(--background-modifier-border, #363636); border-radius: var(--radius-s, 4px); background: none; }
+.atlas-tabletop-bg-pattern { display: flex; flex-direction: column; gap: 5px; padding: 8px; border-radius: var(--radius-m, 8px); background: var(--background-primary, #1e1e1e); border: 1px solid var(--background-modifier-border, #363636); }
+.atlas-tabletop-bg-pattern__head { display: flex; align-items: center; justify-content: space-between; font-weight: var(--font-semibold, 600); }
+.atlas-tabletop-bg-small { height: 24px !important; font-size: var(--font-ui-smaller, 12px); }
+.atlas-tabletop-bg-tints { display: flex; flex-wrap: wrap; gap: 5px; }
+.atlas-tabletop-bg .atlas-tabletop-bg-tint { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+.atlas-tabletop-bg .atlas-tabletop-bg-tint.is-active { border-color: #fff; background-clip: padding-box; }
+
+/* Atlas 0.18's switch, switch row, flush menu item, bar break and disabled tool button, restated under Tabletop's root (Atlas's own are scoped to its plugin root). */
+.atlas-tabletop-atlas .atlas-dropdown-menu-item--flush{grid-template-columns:16px 1fr auto}
+.atlas-tabletop-atlas .atlas-dropdown-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-inline:var(--atlas-menu-text-inset, 0px)}
+.atlas-tabletop-atlas .atlas-dropdown-toggle-row .atlas-toggle{flex-shrink:0}
+.atlas-tabletop-atlas .atlas-dropdown-toggle-row__label{flex:1 1 auto;min-width:0;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto;font-size:var(--font-ui-small);color:var(--text-normal)}
+.atlas-tabletop-atlas .atlas-dropdown-toggle-row--disabled .atlas-dropdown-toggle-row__label{color:var(--text-faint)}
+.atlas-tabletop-atlas .atlas-tool-bar__break{flex:none;width:0}
+.atlas-tabletop-atlas .atlas-toggle{position:relative;cursor:pointer;border-radius:10px}
+.atlas-tabletop-atlas .atlas-toggle .atlas-toggle__switch{width:var(--atlas-toggle-m-width, 60px);height:var(--atlas-toggle-m-height, 40px)}
+.atlas-tabletop-atlas .atlas-toggle .atlas-toggle__thumb{width:calc(var(--atlas-toggle-m-height, 40px) - 8px);height:calc(var(--atlas-toggle-m-height, 40px) - 8px)}
+.atlas-tabletop-atlas .atlas-toggle .atlas-toggle__thumb--on{transform:translate(calc(var(--atlas-toggle-m-width, 60px) - var(--atlas-toggle-m-height, 40px)))}
+.atlas-tabletop-atlas .atlas-toggle:focus-visible{outline:none;box-shadow:none}
+.atlas-tabletop-atlas .atlas-toggle--disabled{cursor:not-allowed;opacity:.5}
+.atlas-tabletop-atlas .atlas-toggle__switch{display:flex;align-items:center;padding:3px;transition:background-color .2s ease;border:1px solid var(--background-modifier-border);border-radius:inherit}
+.atlas-tabletop-atlas .atlas-toggle__switch--on{background-color:var(--interactive-accent)}
+.atlas-tabletop-atlas .atlas-toggle__switch--off{background-color:var(--background-secondary-alt);border-color:color-mix(in oklch,var(--mono-100) 18%,transparent)}
+.atlas-tabletop-atlas .atlas-toggle__thumb{display:flex;align-items:center;justify-content:center;transition:transform .2s ease;background-color:var(--background-primary);border:1px solid var(--background-modifier-border);border-radius:6px;box-shadow:0 1px 2px #00000029}
+.atlas-tabletop-atlas .atlas-toggle__thumb--off{transform:translate(0)}
+.atlas-tabletop-atlas .atlas-toggle__icon{height:18px;width:18px;color:var(--text-normal)}
+/* Atlas 0.18's GM view switch: its `end` control after "More tools", and the track deepening a step under the pointer (toggle.scss and main.scss, restated under Tabletop's root). */
+.atlas-tabletop-atlas .atlas-toggle,.atlas-tabletop-atlas .atlas-toggle *,.atlas-tabletop-atlas .atlas-toggle *:before,.atlas-tabletop-atlas .atlas-toggle *:after{box-sizing:border-box}
+.atlas-tabletop-atlas .atlas-toolbar-end:not(.atlas-tabletop-extensions){display:flex;align-items:center}
+.atlas-tabletop-atlas .atlas-toolbar-end[hidden]:not(.atlas-tabletop-extensions){display:none}
+/* What stands before the GM view switch (a finger's peek button) keeps the bar's gap from it (main.scss); the button is made once and hidden where Atlas leaves it out. */
+.atlas-tabletop-atlas .atlas-toolbar-end:not(.atlas-tabletop-extensions){gap:4px}
+.atlas-tabletop-atlas .atlas-peek-button[hidden]{display:none}
+@media (hover: hover){.atlas-tabletop-atlas .atlas-toggle:not(.atlas-toggle--disabled):hover .atlas-toggle__switch--off{background-color:color-mix(in oklch,var(--background-secondary-alt),var(--text-normal) 12%)}.atlas-tabletop-atlas .atlas-toggle:not(.atlas-toggle--disabled):hover .atlas-toggle__switch--on{background-color:color-mix(in oklch,var(--interactive-accent) 86%,black)}}
+.atlas-tabletop-atlas .atlas-tool-button--disabled{opacity:.5;cursor:not-allowed;pointer-events:none}
+
+/* Atlas 0.19's popover of a kept measurement (`MeasurePopover`: the light popover's panel, sections, rows and kinds, the effect chips and the width stepper), restated under Tabletop's root (Atlas's own are scoped to its plugin root). */
+.atlas-tabletop-atlas .atlas-dungeon-stepper{display:flex;align-items:center;gap:2px;height:var(--input-height);padding:2px;border:1px solid var(--background-modifier-border);border-radius:10px;background:var(--background-modifier-form-field)}
+.atlas-tabletop-atlas .atlas-dungeon-stepper[aria-disabled=true]{opacity:.5}
+.atlas-tabletop-atlas .atlas-dungeon-stepper__value{min-width:2ch;font-size:var(--font-ui-small);font-variant-numeric:tabular-nums;text-align:center}
+.atlas-tabletop-atlas .atlas-dungeon-stepper__button.btn{width:var(--atlas-button-height-s, 24px);height:100%}
+.atlas-tabletop-atlas .atlas-dungeon-stepper__button.btn{padding:0;border-radius:7px;box-shadow:none;color:var(--text-muted)}
+.atlas-tabletop-atlas .atlas-dungeon-stepper__button.btn svg{width:16px;height:16px}
+.atlas-tabletop-atlas .atlas-dungeon-stepper__button.btn:hover:not(:disabled){color:var(--text-normal)}
+.atlas-tabletop-atlas .atlas-light-popover{background:var(--background-primary);border:1.5px solid color-mix(in oklch,var(--mono-100) 18%,transparent);box-shadow:var(--shadow-l);--atlas-panel-inner-radius: 14px ;border-radius:15.5px;position:absolute;left:0;top:0;z-index:45;display:flex;flex-direction:column;gap:8px;width:272px;padding:8px;pointer-events:auto;color:var(--text-normal);font-size:var(--font-ui-small);outline:none}
+.atlas-tabletop-atlas .atlas-light-popover[inert]{pointer-events:none}
+.atlas-tabletop-atlas .atlas-light-popover .atlas-swatch{height:auto;min-width:0}
+.atlas-tabletop-atlas .atlas-light-popover .atlas-swatch{border-radius:max(10px,calc(var(--atlas-panel-inner-radius, 15.5px) - 8px))}
+.atlas-tabletop-atlas .atlas-light-popover .atlas-toggle:not(.atlas-toggle--s,.atlas-toggle--xs) .atlas-toggle__switch{width:calc(var(--input-height, 30px) * 1.5);height:var(--input-height, 30px)}
+.atlas-tabletop-atlas .atlas-light-popover .atlas-toggle:not(.atlas-toggle--s,.atlas-toggle--xs) .atlas-toggle__thumb{width:calc(var(--input-height, 30px) - 8px);height:calc(var(--input-height, 30px) - 8px)}
+.atlas-tabletop-atlas .atlas-light-popover .atlas-toggle:not(.atlas-toggle--s,.atlas-toggle--xs) .atlas-toggle__thumb--on{transform:translate(calc(calc(var(--input-height, 30px) * 1.5) - var(--input-height, 30px)))}
+.atlas-tabletop-atlas .atlas-light-popover .atlas-toggle:not(.atlas-toggle--s,.atlas-toggle--xs) .atlas-toggle__icon{width:14px;height:14px}
+.atlas-tabletop-atlas .atlas-light-popover__section{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--background-modifier-border)}
+.atlas-tabletop-atlas .atlas-light-popover__kinds{display:flex;gap:4px}
+.atlas-tabletop-atlas .atlas-light-kind{flex:1;max-width:calc(var(--atlas-button-height-l, 40px) * 1.5);display:flex;align-items:center;justify-content:center;height:var(--atlas-button-height-l, 40px);padding:0;border:none;background:transparent;box-shadow:none;color:var(--text-muted);cursor:pointer;border-radius:max(10px,calc(var(--atlas-panel-inner-radius, 15.5px) - 8px));transition:background-color .1s cubic-bezier(.4,0,.2,1),color .1s cubic-bezier(.4,0,.2,1),box-shadow .2s cubic-bezier(.4,0,.2,1),scale .16s cubic-bezier(.23,1,.32,1)}
+.atlas-tabletop-atlas .atlas-light-kind:hover{background:var(--background-modifier-hover);box-shadow:none;color:var(--text-normal)}
+.atlas-tabletop-atlas .atlas-light-kind:active{scale:.96}
+.atlas-tabletop-atlas .atlas-light-kind[aria-pressed=true]{background:var(--atlas-light-badge);color:var(--atlas-light-tint);box-shadow:inset 0 0 0 1.5px var(--interactive-accent)}
+.atlas-tabletop-atlas .atlas-light-kind:focus-visible{outline:2px solid var(--interactive-accent);outline-offset:2px}
+.atlas-tabletop-atlas .atlas-light-glyph{width:20px;height:20px;flex-shrink:0}
+.atlas-tabletop-atlas .atlas-light-popover__kinds--square{justify-content:space-between}
+.atlas-tabletop-atlas .atlas-light-popover__kinds--square .atlas-light-kind{flex:0 0 calc((100% - 28px)/8);height:auto;aspect-ratio:1}
+.atlas-tabletop-atlas .atlas-light-popover__kinds--square .atlas-light-glyph{width:18px;height:18px}
+.atlas-tabletop-atlas .atlas-light-kind--more{gap:2px}
+.atlas-tabletop-atlas .atlas-light-kind__dots{width:20px;height:20px}
+.atlas-tabletop-atlas .atlas-light-kind__chevron{width:12px;height:12px;flex-shrink:0;opacity:.7}
+.atlas-tabletop-atlas .atlas-light-more .atlas-light-glyph{width:16px;height:16px;color:var(--text-muted)}
+.atlas-tabletop-atlas .atlas-light-popover__field{display:flex;flex-direction:column;gap:8px}
+.atlas-tabletop-atlas .atlas-light-popover__ranges{display:flex;align-items:center;gap:8px}
+.atlas-tabletop-atlas .atlas-light-popover__range{display:flex;align-items:center;gap:4px;flex:1;min-width:0}
+.atlas-tabletop-atlas .atlas-light-popover__range>span{font-size:var(--font-ui-small);font-weight:var(--font-medium);color:var(--text-normal)}
+.atlas-tabletop-atlas .atlas-light-popover__range>input{width:100%;height:var(--input-height);padding:0 8px;background:var(--background-modifier-form-field);border:1px solid color-mix(in oklch,var(--mono-100) 18%,transparent);border-radius:10px;color:var(--text-normal);font-size:var(--font-ui-small);font-family:var(--font-interface);outline:none;box-shadow:none;transition:border-color .1s cubic-bezier(.4,0,.2,1),box-shadow .1s cubic-bezier(.4,0,.2,1)}
+.atlas-tabletop-atlas .atlas-light-popover__range>input::-moz-placeholder{color:var(--text-faint)}
+.atlas-tabletop-atlas .atlas-light-popover__range>input::placeholder{color:var(--text-faint)}
+.atlas-tabletop-atlas .atlas-light-popover__range>input:hover:not(:focus){border-color:color-mix(in oklch,var(--mono-100) 30%,transparent)}
+.atlas-tabletop-atlas .atlas-light-popover__range>input:focus{outline:none;border-color:color-mix(in oklch,var(--interactive-accent) 60%,transparent);box-shadow:0 0 0 2px color-mix(in oklch,var(--interactive-accent) 12%,transparent)}
+.atlas-tabletop-atlas .atlas-light-popover__range>input{flex:1;min-width:0;width:0;height:var(--atlas-input-height-s, 28px);padding:0 4px;text-align:center;font-variant-numeric:tabular-nums}
+.atlas-tabletop-atlas .atlas-light-popover__unit{color:var(--text-muted)}
+.atlas-tabletop-atlas .atlas-light-popover__beam{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.atlas-tabletop-atlas .atlas-light-popover--zone .atlas-light-popover__range>input,.atlas-tabletop-atlas .atlas-light-popover--stairs .atlas-light-popover__range>input,.atlas-tabletop-atlas .atlas-light-popover--opening .atlas-light-popover__range>input{padding:0 8px;text-align:start}
+.atlas-tabletop-atlas .atlas-light-popover--zone .atlas-segmented,.atlas-tabletop-atlas .atlas-light-popover--stairs .atlas-segmented,.atlas-tabletop-atlas .atlas-light-popover--opening .atlas-segmented{--atlas-segmented-radius: max(10px, calc(var(--atlas-panel-inner-radius, 15.5px) - 8px))}
+.atlas-tabletop-atlas .atlas-light-popover__ambient{display:flex;align-items:center;gap:8px;align-items:flex-end}
+.atlas-tabletop-atlas .atlas-light-popover__ambient .atlas-light-panel__slider{flex:1;min-width:0}
+.atlas-tabletop-atlas .atlas-light-popover__flicker{display:flex;align-items:center;gap:8px}
+.atlas-tabletop-atlas .atlas-light-popover__flicker>span{font-size:var(--font-ui-small);font-weight:var(--font-medium);color:var(--text-normal);flex:1}
+.atlas-tabletop-atlas .atlas-light-popover__flicker .atlas-select{width:128px}
+.atlas-tabletop-atlas .atlas-light-popover__heading{font-size:var(--font-ui-small);font-weight:var(--font-medium);color:var(--text-normal)}
+.atlas-tabletop-atlas .atlas-light-popover__hint{margin:0;color:var(--text-muted)}
+.atlas-tabletop-atlas .atlas-light-popover__actions{flex-direction:row;justify-content:space-between}
+.atlas-tabletop-atlas .atlas-light-popover__actions .btn{border-radius:max(10px,calc(var(--atlas-panel-inner-radius, 15.5px) - 8px));padding:0 12px;color:var(--text-muted)}
+.atlas-tabletop-atlas .atlas-light-popover__actions .btn:hover{color:var(--text-normal)}
+.atlas-tabletop-atlas .atlas-light-popover__actions .atlas-light-popover__delete:hover{background:color-mix(in oklch,var(--background-modifier-error) 15%,transparent);color:var(--text-error)}
+/* Where the popover stands: over the board, beside its measurement's badge (Tabletop positions it; Atlas's popover is placed by its map). */
+.atlas-tabletop-measure-popover{position:absolute;inset:0;z-index:230;pointer-events:none;overflow:hidden}
+.atlas-tabletop-measure-popover[hidden]{display:none}
+.atlas-tabletop-measure-popover .atlas-light-popover{pointer-events:auto;--atlas-panel-inner-radius:14px;--atlas-button-height-l:40px;--atlas-button-height-s:24px}
+/* Atlas's ghost and small buttons (`btn--ghost`, `btn--sm`), restated for the popover's own buttons only (the board's bars have theirs). */
+.atlas-tabletop-measure-popover .btn--ghost{background:transparent;color:inherit;border:none;box-shadow:none}
+.atlas-tabletop-measure-popover .btn--ghost:hover:not(:disabled){background:var(--background-modifier-hover);color:var(--text-normal)}
+.atlas-tabletop-measure-popover .btn--ghost:active:not(:disabled){background:var(--background-modifier-active-hover, color-mix(in oklch, var(--background-modifier-hover), var(--text-normal) 10%))}
+.atlas-tabletop-measure-popover .btn--ghost:disabled{background:transparent;opacity:.5;cursor:not-allowed}
+.atlas-tabletop-measure-popover .btn--sm{height:var(--input-height, 30px);padding:0 12px;border-radius:10px;font-size:var(--font-ui-small)}
+.atlas-tabletop-measure-popover .atlas-dungeon-stepper__button.btn{width:var(--atlas-button-height-s, 24px);height:100%;padding:0}
+
+/* Atlas's widgets (counters, clocks, timers) at the board's top right, where Atlas's map has them (widgetBar.tsx). Atlas
+   fixes its bar to the window's corner; on the board it stands in the board's corner instead. */
+.atlas-tabletop-widgets { position: absolute; top: 0; left: 0; right: 0; height: 0; z-index: 8; pointer-events: none; }
+.atlas-tabletop-widgets .atlas-widget-bar { position: absolute; top: var(--size-4-2, 8px); right: var(--size-4-2, 8px); max-width: calc(100% - 16px); }
+.atlas-tabletop-widgets[hidden] { display: none; }
+
+/* A setting that belongs to the one above it in Tabletop's settings page (Walls reach the level above, under Default wall height): set in. */
+.atlas-tabletop-sub-setting {
+  padding-left: 24px;
+}
+
+/* Atlas's Sound page on the board (board/SoundWindow.ts): Atlas's own page in the frame of its DM screen, filling the page as on the screen. */
+.atlas-tabletop-sound-page {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The Sound files window (sound/SoundFilesWindow.tsx): Atlas's asset manager frame, sidebar and settings rows; these are only its own parts. */
+.atlas-tabletop-sound-files .atlas-asset-manager-header .atlas-am-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.atlas-tabletop-sound-files .atlas-am-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.atlas-tabletop-sound-files-title {
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+  padding-left: 4px;
+}
+.atlas-tabletop-sound-files-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9999px;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+}
+.atlas-tabletop-sound-files-search svg { width: 14px; height: 14px; flex-shrink: 0; }
+.atlas-tabletop-sound-files-search input,
+.atlas-tabletop-sound-files-search input:focus,
+.atlas-tabletop-sound-files-search input:hover {
+  width: 200px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+}
+.atlas-tabletop-sound-files-list {
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+}
+.atlas-tabletop-sound-file + .atlas-tabletop-sound-file { border-top: 1px solid var(--background-modifier-border); }
+.atlas-tabletop-sound-file .atlas-setting-row-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.atlas-tabletop-sound-file .atlas-setting-row-control .btn svg { width: 14px; height: 14px; }
+.atlas-tabletop-sound-file .atlas-setting-row-control .btn--sm { gap: 4px; }
+.atlas-tabletop-sound-file-level { width: 120px; }
+.atlas-tabletop-sound-file-percent {
+  width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.atlas-tabletop-sound-file-mark {
+  padding: 1px 8px;
+  border-radius: 9999px;
+  background-color: color-mix(in oklch, var(--interactive-accent) 14%, transparent);
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+.atlas-tabletop-sound-file-mark.is-failed {
+  background-color: color-mix(in oklch, var(--text-error) 14%, transparent);
+  color: var(--text-error);
+}
+.atlas-tabletop-sound-files-muted,
+.atlas-tabletop-sound-files-empty {
+  padding: 12px 0;
+  color: var(--text-muted);
+}
+.atlas-tabletop-sound-files-folder-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.atlas-tabletop-sound-files-folder-box .atlas-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.atlas-tabletop-sound-files-folder-box .atlas-section-title svg { width: 12px; height: 12px; }
+.atlas-tabletop-sound-files-folder { width: 100%; }

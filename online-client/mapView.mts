@@ -33,7 +33,7 @@ import { NoteView, type NoteViewOptions } from './noteView.mts';
 import type { PinNoteAnswer } from '../src/app/online/tools/pinNotes';
 import { InitiativeView } from './initiativeView.mts';
 import { StatblockPreviewView } from './statblockPreviewView.mts';
-import type { TokenSheet } from '../src/app/online/tools/sheets';
+import type { TokenSheet } from '../packages/atlas-host/src/sheets/sheets';
 import { conditionRows, tokenAt } from '../src/app/online/view/tokenHover';
 import type { TokenOverlay } from '../src/app/online/view/layers/layerTypes';
 import { computeTokenPixelSize, computeTokenStrokeWidth, getTokenRingCenterRadius } from '@atlas-vtt/shared/draw';
@@ -241,8 +241,8 @@ export class MapView {
   }
 
   /** The GM refused a move of this token. */
-  moveRefused(tokenId: string): void {
-    this.moves.refused(tokenId);
+  moveRefused(tokenId: string, reason?: 'not-held' | 'limit' | 'full'): void {
+    this.moves.refused(tokenId, reason);
   }
 
   /** The scene is paused (the GM is on another scene) or live again: the move notice shows the paused banner while paused. */

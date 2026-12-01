@@ -17,15 +17,10 @@ import {
 
 export type ControlListener = (playerIds: readonly string[]) => void;
 
-/** How long a token moved to another scene is not taken for deleted when it leaves its scene. */
-export const MOVE_GRACE_MS = 15_000;
-
 export class TokenControl {
   /** Token id → (playerId → capabilities); a token with no grants has no entry. */
   private readonly byToken = new Map<string, Map<string, TokenCapabilities>>();
   private readonly listeners = new Set<ControlListener>();
-  /** Tokens moved to another scene, by id, and until when their leaving the scene is not a deletion. */
-  private readonly moving = new Map<string, number>();
 
   capabilitiesOf(playerId: string, tokenId: string): TokenCapabilities {
     return this.byToken.get(tokenId)?.get(playerId) ?? NO_CAPABILITIES;
@@ -130,32 +125,6 @@ export class TokenControl {
       if (caps[perm]) result.push(playerId);
     }
     return result;
-  }
-
-  /**
-   * `tokenId` is moving to another scene as `newId` (the same id unless that scene had one): its controllers keep it,
-   * and its leaving the scene it was in is not taken for a deletion for a while (`MOVE_GRACE_MS`).
-   */
-  move(tokenId: string, newId: string, now = Date.now()): void {
-    this.moving.set(newId, now + MOVE_GRACE_MS);
-    if (tokenId === newId) return;
-    this.moving.set(tokenId, now + MOVE_GRACE_MS);
-    const players = this.byToken.get(tokenId);
-    if (!players || !isSceneId(newId)) return;
-    this.byToken.delete(tokenId);
-    const kept = this.byToken.get(newId) ?? new Map<string, TokenCapabilities>();
-    for (const [playerId, caps] of players) kept.set(playerId, caps);
-    this.byToken.set(newId, kept);
-    this.emit([...players.keys()]);
-  }
-
-  /** Whether `tokenId` was moved to another scene a moment ago (its leaving its scene is no deletion). */
-  isMoving(tokenId: string, now = Date.now()): boolean {
-    const until = this.moving.get(tokenId);
-    if (until === undefined) return false;
-    if (until >= now) return true;
-    this.moving.delete(tokenId);
-    return false;
   }
 
   /** Tokens deleted from the scene lose their controllers. */

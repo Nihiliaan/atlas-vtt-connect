@@ -1,5 +1,5 @@
 /** Players' tokens, dice and lasers as hosted parts, over Atlas's `tokens`, `dice` and `lasers` (each exists only on an Atlas that has the capability). */
-import type { AtlasExtension, Character, DiceApi, LasersApi, MeasuresApi, SettingsApi, TokensApi, ViewId } from '@atlas-vtt/api-types';
+import type { AtlasExtension, Character, DiceApi, LasersApi, MeasuresApi, ResourceDefinition, SettingsApi, TokensApi, ViewId } from '@atlas-vtt/api-types';
 import type { OptionalParts } from '../hostedSession';
 import type { SessionPlayer } from '../GmSession';
 import type { ControlMessage } from '../protocol';
@@ -11,15 +11,15 @@ import { LaserRelay } from '../tools/LaserRelay';
 import { MarksRelay } from '../tools/MarksRelay';
 import { SheetHost } from '../tools/SheetHost';
 import { PingRelay } from '../tools/PingRelay';
-import { TemplateHost } from '../tools/TemplateHost';
-import type { MapTemplate } from '../tools/templates';
-import type { SheetCard } from '../tools/sheetCards';
+import { MeasureHost } from '../tools/MeasureHost';
+import type { StockMeasures } from '../../../connect/stockMeasures';
+import type { SheetCard } from '../../../../packages/atlas-host/src/sheets/sheetCards';
 import { TableLogHost } from '../tools/TableLogHost';
 import type { ExtTableLogApi } from '../../../connect/tableLogTypes';
 
 /** The tokens the GM assigns players, moved through Atlas's `tokens.move`; without `tokens` there is no host and no control list is sent. */
-export function tokenControlPart(tokens: Pick<TokensApi, 'move' | 'drag'>, movesOnTurn?: () => boolean): NonNullable<OptionalParts['tokenControl']> {
-  return ({ session, projection }) => new TokenControlHost({ session, projection, tokens, ...(movesOnTurn ? { movesOnTurn } : {}) });
+export function tokenControlPart(tokens: TokensApi, movesOnTurn?: () => boolean, resources?: (mapPath: string | null) => readonly ResourceDefinition[]): NonNullable<OptionalParts['tokenControl']> {
+  return ({ session, projection, cutscene }) => new TokenControlHost({ session, projection, tokens, ...(movesOnTurn ? { movesOnTurn } : {}), ...(resources ? { resources } : {}), ...(cutscene ? { cutscene } : {}) });
 }
 
 /**
@@ -126,17 +126,13 @@ export function pingRelayPart(lasers: LasersApi | null): NonNullable<OptionalPar
   });
 }
 
-/** Draws a scene's templates on a view's map: Connect's stock Atlas stand-in adds it to `lasers` (an Atlas API has none). */
-type TemplateShowing = { showTemplates?: (viewId: ViewId, templates: readonly MapTemplate[], coneAngle: number, erase?: (id: string) => void) => void };
-
-/** Players' lasting templates, kept per scene and drawn in the GM's view where the lasers can draw. */
-export function templateHostPart(lasers: LasersApi | null, coneAngle: (mapPath: string | null) => number): NonNullable<OptionalParts['templates']> {
-  const showTemplates = lasers ? (lasers as unknown as TemplateShowing).showTemplates : undefined;
-  return ({ session, projection, board, colors }) => new TemplateHost({
-    session, projection, ...(board ? { board } : {}), ...(colors ? { colors } : {}),
-    ...(typeof showTemplates === 'function'
-      ? { show: (viewId: ViewId, templates: readonly MapTemplate[], mapPath: string, erase: (id: string) => void) => showTemplates.call(lasers, viewId, templates, coneAngle(mapPath || null), erase) }
-      : {}),
+/**
+ * Players' templates and spells, written to Atlas's own measures (`measures`: a stock Atlas 0.15's store; null where
+ * this Atlas has none, and every request is then refused). Atlas draws them in the GM's view, as its own.
+ */
+export function measureHostPart(measures: StockMeasures | null): NonNullable<OptionalParts['templates']> {
+  return ({ session, projection, board, colors, cutscene }) => new MeasureHost({
+    session, projection, measures, ...(board ? { board } : {}), ...(colors ? { colors } : {}), ...(cutscene ? { cutscene } : {}),
   });
 }
 

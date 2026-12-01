@@ -6,7 +6,7 @@
  * more than `DRAGS_PER_SECOND` from one player in a second are ignored. A `GmSession` handler;
  * `GmSession` delivers only admitted players' messages.
  */
-import type { TokensApi } from '@atlas-vtt/api-types';
+import type { ResourceDefinition, TokensApi } from '@atlas-vtt/api-types';
 import type { SessionHandler, SessionPlayer } from '../GmSession';
 import { sceneWorldBounds, type PreviewRect } from '../preview/previewLayout';
 import type { ControlMessage } from '../protocol';
@@ -15,7 +15,7 @@ import type { SceneSession } from '../scene/sceneSources';
 import type { ScenePoint } from '../scene/sceneTypes';
 import type { SlotProjection } from '../scene/slotViews';
 import type { TokenControl } from './TokenControl';
-import { heldOffTurn } from './turnHold';
+import { movesOutOfTurn } from './turnHold';
 
 /** At most `DRAGS_PER_SECOND` drag messages per player in any one-second window; the browser sends about 30. */
 export const DRAGS_PER_SECOND = 40;
@@ -52,6 +52,8 @@ export interface TokenDragHandlerOptions {
   tokens: Pick<TokensApi, 'drag'>;
   /** Whether the GM lets players move only on their turn; asked when a drag starts. Without it they may move at any time. */
   movesOnTurn?: () => boolean;
+  /** The resources of a map's collection (`movesOutOfTurn`): who is defeated holds no turn by sides. */
+  resources?: (mapPath: string | null) => readonly ResourceDefinition[];
 }
 
 /** The drags under way, shared with the move handler: the drop (`token-move`) ends one. */
@@ -91,13 +93,13 @@ export class TokenDragHandler implements SessionHandler {
     const slot = projection.slotOf(playerId);
     const scene = slot?.lastSent;
     if (!slot || !scene || scene.sceneId !== drag.sceneId) return false;
-    if (drag.phase === 'start' && this.options.movesOnTurn?.() === true && heldOffTurn(scene, drag.tokenId)) return false;
     // Checked before the clamp: a clamp would turn an infinite coordinate into a point on the map's edge.
     if (!Number.isFinite(drag.x) || !Number.isFinite(drag.y)) return false;
     const { x, y } = TokenDragHandler.clampTo({ x: drag.x, y: drag.y }, sceneWorldBounds(scene));
     // Read right before the write: the GM may have switched tabs since the player's scene was read (P2).
     const snapshot = projection.shownSnapshot(slot.sceneId);
     if (!snapshot || !Object.hasOwn(scene.tokens, drag.tokenId) || !Object.hasOwn(snapshot.objects.tokens, drag.tokenId)) return false;
+    if (drag.phase === 'start' && this.options.movesOnTurn?.() === true && movesOutOfTurn(snapshot, this.options.resources?.(slot.mapPath) ?? [], drag.tokenId)) return false;
     const answer = tokens.drag(slot.tab.viewId, drag.tokenId, x, y, drag.phase);
     if (answer.ok) {
       if (drag.phase === 'start') this.drags.add(playerId, drag.tokenId);

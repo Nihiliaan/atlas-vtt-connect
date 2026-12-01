@@ -3,6 +3,7 @@ import type { WorldBounds } from '../../../src/app/online/scene/FogCoverage';
 import { projectBoard } from '../../../src/app/online/scene/projectBoard';
 import type { BoardLook } from '../../../src/app/online/scene/sceneContracts';
 import { isBoardExtras } from '../../../src/app/online/scene/boardValidation';
+import { BOARD_WATER_LIMITS } from '../../../src/app/online/scene/boardTypes';
 
 /** Everything left of x = 500 is shown; the rest is under fog (or dark). */
 const leftHalf = { shows: (bounds: WorldBounds) => bounds.x + bounds.width <= 500 };
@@ -16,7 +17,6 @@ const look: BoardLook = {
   lightHeight: (id) => (id === 'l1' ? 1.5 : null),
   fogHeight: 2,
   wallThickness: 0.3,
-  ambient: 0.4,
   props: [{ id: 'p1', path: 'minis/barrel.glb', x: 100, y: 100, scale: 1, turn: 90 }, { id: 'p2', path: 'minis/crate.glb', x: 900, y: 100, scale: 1, turn: 0 }],
   materials: [{ id: 'mat/brick', scale: 2, maps: { color: 'mat/brick/c.jpg' } }, { id: 'mat/wood', scale: 1, maps: { color: 'mat/wood/c.jpg' } }],
 };
@@ -34,7 +34,10 @@ describe('projectBoard', () => {
   it('a wall whose middle is under fog is not sent; one in view is, with its look', () => {
     const extras = projectBoard(state([wall('w1', 'solid', 0), wall('w2', 'solid', 600)]), 's1', leftHalf, {}, look, assets);
     expect(extras.walls).toEqual([{ id: 'w1', type: 'solid', p1: { x: 0, y: 0 }, p2: { x: 70, y: 0 }, height: 3, material: 'id:mat/brick/c.jpg' }]);
-    expect(extras).toMatchObject({ sceneId: 's1', ambient: 0.4, fogHeight: 2, wallThickness: 0.3, lighting: { enabled: true, ambient: 0.2, ambientColor: '#223344' } });
+    // Atlas's scene lighting is the board's one light level: the GM's own ambient and tint went with fusion 4E.
+    expect(extras).not.toHaveProperty('ambient');
+    expect(extras).not.toHaveProperty('tint');
+    expect(extras).toMatchObject({ sceneId: 's1', fogHeight: 2, wallThickness: 0.3, lighting: { enabled: true, ambient: 0.2, ambientColor: '#223344' } });
   });
 
   it('a door under fog is not sent with its prop, and the same door in view is (Atlas 0.7.0: door icons under fog are hidden)', () => {
@@ -109,14 +112,7 @@ describe('projectBoard', () => {
     expect(projectBoard(state([wall('d1', 'door', 0, { closed: true })]), 's1', all, {}, look, assets).walls[0]!.door).not.toHaveProperty('hinge');
   });
 
-  it('the daylight tint goes when the GM set one; extras with or without it, and a turned door, are valid; a bad colour is not', () => {
-    expect(projectBoard(state([]), 's1', all, {}, { ...look, tint: '#ffcc88' }, assets).tint).toBe('#ffcc88');
-    expect(projectBoard(state([]), 's1', all, {}, { ...look, tint: null }, assets)).not.toHaveProperty('tint');
-    expect(projectBoard(state([]), 's1', all, {}, look, assets)).not.toHaveProperty('tint');
-    const extras = projectBoard(state([]), 's1', all, {}, { ...look, tint: '#ffcc88' }, assets);
-    expect(isBoardExtras(extras)).toBe(true);
-    expect(isBoardExtras({ ...extras, tint: 'red' })).toBe(false);
-    expect(isBoardExtras({ ...extras, tint: null })).toBe(true);
+  it('a turned door is valid, a door whose hinge is no side is not', () => {
     const door = projectBoard(state([wall('d1', 'door', 0, { closed: true })]), 's1', all, {}, look, assets);
     expect(isBoardExtras({ ...door, walls: [{ ...door.walls[0], door: { ...door.walls[0]!.door, hinge: false } }] })).toBe(false);
   });
@@ -154,6 +150,31 @@ describe('projectBoard', () => {
     expect(projectBoard(state([]), 's1', null, {}, { ...look, layerLook: 'hidden' as 'faded' }, assets)).not.toHaveProperty('layerLook');
   });
 
+  it("the scene's water goes as outlines (Atlas's liquids, as Tabletop reads them) with its motion; what is no outline, or too much of it, does not", () => {
+    const motion = { kind: 'flow', amount: 0.5, direction: 45, tint: '#2a6f8a', clarity: 0.7 };
+    const areas = [{ polygon: [0, 0, 0, 70, 70, 70], holes: [[10, 30, 10, 40, 20, 40]] }, { polygon: [100, 0, 100, 10, 110, 10] }];
+    const sent = projectBoard(state([wall('w1', 'solid', 0)]), 's1', leftHalf, {}, { ...look, water: { areas, motion } }, assets);
+    expect(sent.water).toEqual({ areas, motion });
+    expect(isBoardExtras(sent)).toBe(true);
+    // Rings that are none are left out, with their area when it is the outline; numbers that are none never go.
+    const odd = projectBoard(state([]), 's1', leftHalf, {}, { ...look, water: { areas: [{ polygon: [0, 0, 1, 1] }, { polygon: [0, 0, 0, 70, 70, Number.NaN] }, { polygon: [0, 0, 0, 70, 70, 70], holes: [[1, 2, 3], 'x'] }] as never, motion } }, assets);
+    expect(odd.water).toEqual({ areas: [{ polygon: [0, 0, 0, 70, 70, 70] }], motion });
+    // More outline than a scene's water may send (as text, like its old mask): the areas that still fit go, in order.
+    const small = Array.from({ length: 600 }, (_, k) => k);
+    const wide = Array.from({ length: 4096 }, (_, k) => 100000.25 + k);
+    expect(JSON.stringify(wide).length * 2).toBeGreaterThan(BOARD_WATER_LIMITS.scene);
+    const many = projectBoard(state([]), 's1', leftHalf, {}, { ...look, water: { areas: [{ polygon: small }, { polygon: wide }, { polygon: wide }, { polygon: [5, 5, 5, 9, 9, 9] }], motion } }, assets);
+    expect(many.water!.areas!.map((area) => area.polygon.length)).toEqual([600, 4096, 6]);
+    // A ring of more corners than Atlas keeps is no ring.
+    expect(projectBoard(state([]), 's1', leftHalf, {}, { ...look, water: { areas: [{ polygon: [...wide, 1, 2] }], motion } }, assets).water).toBeUndefined();
+    // With no outline left and no mask there is no water.
+    expect(projectBoard(state([]), 's1', leftHalf, {}, { ...look, water: { areas: [], motion } }, assets).water).toBeUndefined();
+    expect(isBoardExtras({ ...sent, water: { areas: [{ polygon: [0, 0, 1] }] } })).toBe(false);
+    expect(isBoardExtras({ ...sent, water: { areas: [{ polygon: [0, 0, 0, 70, 70, '70'] }] } })).toBe(false);
+    expect(isBoardExtras({ ...sent, water: { areas: [{ polygon: [0, 0, 0, 70, 70, 70], holes: [[1, 1]] }] } })).toBe(false);
+    expect(isBoardExtras({ ...sent, water: { motion } })).toBe(false);
+  });
+
   it('the painted water of the scene goes with its motion; water too long to send, or a broken mask, does not', () => {
     const water = { mask: { width: 40, height: 30, data: 'AQID' }, motion: { kind: 'flow', amount: 0.5, direction: 45, tint: '#2a6f8a', clarity: 0.7 } };
     const sent = projectBoard(state([wall('w1', 'solid', 0)]), 's1', leftHalf, {}, { ...look, water }, assets);
@@ -177,7 +198,7 @@ describe('projectBoard', () => {
   it('without the GM\'s look the walls come plain, and a file not hashed yet is left out until it is', () => {
     const plain = projectBoard(state([wall('w1', 'solid', 0)]), 's1', all, {}, null, assets);
     expect(plain.walls[0]).toMatchObject({ height: null, material: null });
-    expect([plain.props, plain.materials, plain.ambient, plain.fogHeight]).toEqual([[], [], null, null]);
+    expect([plain.props, plain.materials, plain.fogHeight]).toEqual([[], [], null]);
     const unhashed = projectBoard(state([wall('w1', 'solid', 0)]), 's1', all, {}, look, { idFor: () => null });
     expect(unhashed.props).toEqual([]);
     expect(unhashed.materials).toEqual([]);
@@ -210,6 +231,24 @@ describe('projectBoard', () => {
       expect(isBoardExtras(extras)).toBe(true);
     });
 
+    it("a level Atlas fitted to the scene's grid goes with its fit, and a fit that is none is refused", () => {
+      const fit = { x: 0.7, y: 0.7, offset: { x: 200, y: 100 } };
+      const extras = projectBoard(state([]), 's1', all, {}, { ...look, layers: [{ ...upstairs, grid: { ...upstairs.grid, mapStretch: fit } }] }, assets);
+      expect(extras.layers![0]!.grid).toEqual({ size: 70, offsetX: 5, offsetY: 6, mapStretch: fit });
+      expect(isBoardExtras(extras)).toBe(true);
+      for (const junk of [{ x: 0, y: 1 }, { x: 1, y: 'a' }, { x: 1, y: 1, rotation: 30 }, { x: 1, y: 1, offset: { x: -5, y: 0 } }, { x: 1e6, y: 1 }]) {
+        const bad = projectBoard(state([]), 's1', all, {}, { ...look, layers: [{ ...upstairs, grid: { ...upstairs.grid, mapStretch: junk as never } }] }, assets);
+        expect(isBoardExtras(bad), JSON.stringify(junk)).toBe(false);
+      }
+    });
+
+    it('a stacked scene goes with its water, as outlines', () => {
+      const water = { areas: [{ polygon: [0, 0, 0, 70, 70, 70] }], motion: { kind: 'still', amount: 0.3, direction: 90, tint: '#2a6f8a', clarity: 0.5 } };
+      const extras = projectBoard(state([]), 's1', all, {}, { ...look, layers: [{ ...upstairs, water }] }, assets);
+      expect(extras.layers![0]!.water).toEqual(water);
+      expect(isBoardExtras(extras)).toBe(true);
+    });
+
     it('a stacked scene goes with its painted water', () => {
       const water = { mask: { width: 40, height: 30, data: 'AQID' }, motion: { kind: 'still', amount: 0.3, direction: 90, tint: '#2a6f8a', clarity: 0.5 } };
       const extras = projectBoard(state([]), 's1', all, {}, { ...look, layers: [{ ...upstairs, water }] }, assets);
@@ -234,6 +273,210 @@ describe('projectBoard', () => {
       const extras = projectBoard(state([]), 's1', all, {}, { ...look, layers: [wide, wide, wide, wide, wide, wide] }, assets);
       expect(extras.layers!.length).toBeLessThan(6);
       expect(JSON.stringify(extras.layers).length).toBeLessThan(115 * 1024);
+    });
+  });
+
+  describe('raised shapes and the ground', () => {
+    const roof = { id: 'roof', outline: [{ x: 100, y: 100, h: 0 }, { x: 300, y: 100, h: 0 }, { x: 300, y: 300, h: 0 }], inner: [{ x: 200, y: 200, h: 2.456 }], material: 'mat/wood', sides: 'mat/brick' as const };
+    const far = { id: 'far', outline: [{ x: 700, y: 100, h: 0 }, { x: 900, y: 100, h: 1 }, { x: 900, y: 300, h: 0 }], inner: [] };
+    const ground = { mode: 'horizon' as const, material: 'mat/wood', noise: 'dunes', strength: 0.7, fog: 55, margin: 12, tile: 3, water: { kind: 'waves', amount: 0.4, direction: 45, tint: '#2D6B78', clarity: 0.5 } };
+
+    it('a shape players see any of goes, with its corners as x, y, h and its materials by asset id; one under fog does not', () => {
+      const extras = projectBoard(state([]), 's1', leftHalf, {}, { ...look, shapes: [roof, far] }, assets);
+      expect(extras.shapes).toEqual([{ id: 'roof', outline: [100, 100, 0, 300, 100, 0, 300, 300, 0], inner: [200, 200, 2.46], material: 'id:mat/wood/c.jpg', sides: 'id:mat/brick/c.jpg' }]);
+      expect(extras.materials.map((entry) => entry.id).sort()).toEqual(['id:mat/brick/c.jpg', 'id:mat/wood/c.jpg']);
+      expect(isBoardExtras(extras)).toBe(true);
+    });
+
+    it('a shape whose material is not hashed yet wears the map image, its sides plain; a broken one does not go', () => {
+      const unhashed = { idFor: (path: string | null | undefined) => (path?.startsWith('mat/') ? null : path ? `id:${path}` : null) };
+      const extras = projectBoard(state([]), 's1', all, {}, { ...look, shapes: [roof, { ...far, outline: far.outline.slice(0, 2) }, { ...far, id: 'nan', outline: [...far.outline, { x: Number.NaN, y: 0, h: 0 }] }] }, unhashed);
+      expect(extras.shapes).toEqual([{ id: 'roof', outline: [100, 100, 0, 300, 100, 0, 300, 300, 0], inner: [200, 200, 2.46], sides: true }]);
+    });
+
+    it("a stacked scene's shapes go whole, as its walls do", () => {
+      const upstairs = { elevation: 3, stands: { x: 0, y: 0, turn: 0 }, image: 'maps/up.png', grid: { size: 70, offsetX: 0, offsetY: 0 }, walls: [], lights: [], props: [], materials: [{ id: 'mat/wood', scale: 1, maps: { color: 'mat/wood/c.jpg' } }], fogHeight: null, wallThickness: null, shapes: [roof, far] };
+      const extras = projectBoard(state([]), 's1', leftHalf, {}, { ...look, layers: [upstairs] }, assets);
+      expect(extras.layers![0]!.shapes!.map((shape) => shape.id)).toEqual(['roof', 'far']);
+      expect(isBoardExtras(extras)).toBe(true);
+    });
+
+    it('the ground goes whatever players see, its material by asset id; the plain map board with no extra board does not', () => {
+      const extras = projectBoard(state([]), 's1', { shows: () => false }, {}, { ...look, ground }, assets);
+      expect(extras.ground).toEqual({ ...ground, material: 'id:mat/wood/c.jpg', water: { ...ground.water, tint: '#2d6b78' } });
+      expect(isBoardExtras(extras)).toBe(true);
+      expect(projectBoard(state([]), 's1', all, {}, { ...look, ground: { ...ground, mode: 'board', margin: 0 } }, assets)).not.toHaveProperty('ground');
+      expect(projectBoard(state([]), 's1', all, {}, { ...look, ground: { ...ground, mode: 'board', margin: 5 } }, assets).ground).toMatchObject({ mode: 'board', margin: 5 });
+      // Out of range, it is held to its range.
+      expect(projectBoard(state([]), 's1', all, {}, { ...look, ground: { ...ground, fog: 400, tile: 0, strength: -1, noise: 'lava' } }, assets).ground).toMatchObject({ fog: 100, tile: 1, strength: 0, noise: 'rolling' });
+    });
+
+    it('a shape whose id the players would refuse, or a height that rounds onto the limit, is not sent', () => {
+      const extras = projectBoard(state([]), 's1', all, {}, { ...look, shapes: [{ ...far, id: 'x'.repeat(300) }, { ...far, id: 'tall', inner: [{ x: 800, y: 200, h: 999.996 }] }, far] }, assets);
+      expect(extras.shapes!.map((shape) => shape.id)).toEqual(['far']);
+      expect(isBoardExtras(extras)).toBe(true);
+    });
+
+    it("a level whose shapes would not fit still goes, without its shapes", () => {
+      const roofs = Array.from({ length: 150 }, (_, i) => ({ ...roof, id: `roof-${i}`, outline: Array.from({ length: 40 }, (_, k) => ({ x: 100 + k, y: 100 + i, h: 1.25 })) }));
+      const level = (n: number) => ({ elevation: n, stands: { x: 0, y: 0, turn: 0 }, image: `maps/l${n}.png`, grid: { size: 70, offsetX: 0, offsetY: 0 }, walls: [], lights: [], props: [], materials: [], fogHeight: null, wallThickness: null, shapes: roofs });
+      const extras = projectBoard(state([]), 's1', all, {}, { ...look, layers: [level(1), level(2), level(3), level(4)] }, assets);
+      expect(extras.layers!.map((layer) => layer.elevation)).toEqual([1, 2, 3, 4]);
+      expect(extras.layers!.some((layer) => layer.shapes === undefined)).toBe(true);
+      expect(JSON.stringify(extras.layers).length).toBeLessThan(115 * 1024);
+      expect(isBoardExtras(extras)).toBe(true);
+    });
+
+    it('the checks refuse broken shapes and ground', () => {
+      const extras = projectBoard(state([]), 's1', all, {}, { ...look, shapes: [roof], ground }, assets);
+      expect(isBoardExtras(extras)).toBe(true);
+      const shape = extras.shapes![0]!;
+      for (const bad of [{ ...shape, outline: [0, 0, 0, 1, 1, 1] }, { ...shape, outline: [0, 0, 0, 1, 1, 1, 2, 2] }, { ...shape, inner: [0, 0, 5000] }, { ...shape, sides: false }, { ...shape, material: '' }]) {
+        expect(isBoardExtras({ ...extras, shapes: [bad] }), JSON.stringify(bad)).toBe(false);
+      }
+      for (const bad of [{ ...extras.ground!, mode: 'magma' }, { ...extras.ground!, margin: 500 }, { ...extras.ground!, noise: 'x' }, { ...extras.ground!, water: { ...extras.ground!.water, tint: 'red' } }, { ...extras.ground!, lava: { ...extras.ground!.water, tint: 'red' } }]) {
+        expect(isBoardExtras({ ...extras, ground: bad }), JSON.stringify(bad)).toBe(false);
+      }
+    });
+
+    it("lava or acid to the horizon goes with its own motion; a broken field of it takes the liquid's own start", () => {
+      const lava = { kind: 'flow', amount: 0.3, direction: 120, tint: '#FF5A1F', clarity: 0 };
+      const sent = projectBoard(state([]), 's1', all, {}, { ...look, ground: { ...ground, mode: 'lava', lava, acid: { ...lava, amount: 'x' as never, tint: 'green' } } }, assets);
+      expect(sent.ground).toMatchObject({ mode: 'lava', lava: { ...lava, tint: '#ff5a1f' }, acid: { kind: 'flow', amount: 0.45, tint: '#8bd630' } });
+      expect(isBoardExtras(sent)).toBe(true);
+      // From an older Tabletop: no lava or acid at all.
+      expect(projectBoard(state([]), 's1', all, {}, { ...look, ground }, assets).ground).not.toHaveProperty('lava');
+    });
+  });
+
+  describe('painted backgrounds', () => {
+    const liquid = { kind: 'ripples', amount: 0.5, direction: 90, tint: '#2D6B78', clarity: 0.6 };
+    const painted = {
+      terrain: 'bg/t.png', material: 'bg/m.png', height: 'bg/h.png', materials: ['mat/wood', '', 'mat/brick'],
+      settings: {
+        v: 1, name: 'Wasteland', materials: ['mat/wood', '', 'mat/brick'], height: { low: -300, high: 5 },
+        patterns: [{ name: 'Dunes', scale: 2, height: 99, roughness: 3.4, shape: 'ridged' }, { name: 'x'.repeat(100), scale: 40, height: 6, roughness: 3, shape: 'weird' }],
+        liquids: { water: liquid, lava: { ...liquid, kind: 'flow', style: 'magma' }, acid: liquid },
+      },
+    };
+    const ground = { mode: 'painted' as const, noise: 'rolling', strength: 0.5, fog: 40, margin: 0, tile: 2, water: liquid, lava: liquid, acid: liquid, painted };
+
+    it('goes with asset ids, its materials by slot, and its settings clamped', () => {
+      const sent = projectBoard(state([]), 's1', all, {}, { ...look, ground }, assets).ground!;
+      expect(sent.mode).toBe('painted');
+      expect(sent.painted).toMatchObject({ terrain: 'id:bg/t.png', material: 'id:bg/m.png', height: 'id:bg/h.png', materials: ['id:mat/wood/c.jpg', '', 'id:mat/brick/c.jpg'] });
+      const settings = sent.painted!.settings;
+      expect(settings.height).toEqual({ low: -100, high: 5 });
+      expect(settings.patterns).toEqual([
+        { name: 'Dunes', scale: 4, height: 40, roughness: 3, shape: 'ridged' },
+        { name: 'x'.repeat(60), scale: 40, height: 6, roughness: 3, shape: 'smooth' },
+      ]);
+      expect(settings.liquids.water.tint).toBe('#2d6b78');
+      expect(settings.liquids.lava.style).toBe('magma');
+      expect(isBoardExtras(projectBoard(state([]), 's1', all, {}, { ...look, ground }, assets))).toBe(true);
+    });
+
+    it('a slot whose material is not hashed yet keeps its place; a missing picture sends the horizon instead', () => {
+      const unhashed = { idFor: (path: string | null | undefined) => (path?.startsWith('mat/') ? null : path ? `id:${path}` : null) };
+      expect(projectBoard(state([]), 's1', all, {}, { ...look, ground }, unhashed).ground!.painted!.materials).toEqual(['', '', '']);
+      const noPicture = { idFor: (path: string | null | undefined) => (path === 'bg/h.png' ? null : path ? `id:${path}` : null) };
+      const sent = projectBoard(state([]), 's1', all, {}, { ...look, ground }, noPicture).ground!;
+      expect(sent.mode).toBe('horizon');
+      expect(sent).not.toHaveProperty('painted');
+    });
+
+    it('its props picture and brushes go too: models by asset id, unknown ones dropped, brushes clamped', () => {
+      const brushes = [
+        { name: 'Pines', props: ['gal/pine.glb', 'gal/missing.glb', 'gal/oak.glb'], density: 999, scale: 0 },
+        { name: 'Gone', props: ['gal/missing.glb'], density: 5, scale: 2 },
+        ...[3, 4, 5, 6, 7, 8].map((n) => ({ name: `B${n}`, props: [], density: 1, scale: 1 })),
+      ];
+      const withProps = { ...ground, painted: { ...painted, props: 'bg/p.png', settings: { ...painted.settings, props: brushes } } };
+      const known = { idFor: (path: string | null | undefined) => (!path || path.includes('missing') ? null : `id:${path}`) };
+      const sent = projectBoard(state([]), 's1', all, {}, { ...look, ground: withProps }, known).ground!.painted!;
+      expect(sent.props).toBe('id:bg/p.png');
+      expect(sent.settings.props).toHaveLength(6);
+      expect(sent.settings.props![0]).toEqual({ name: 'Pines', props: ['id:gal/pine.glb', 'id:gal/oak.glb'], density: 200, scale: 0.1 });
+      expect(sent.settings.props![1]).toEqual({ name: 'Gone', props: [], density: 5, scale: 2 });
+      expect(isBoardExtras(projectBoard(state([]), 's1', all, {}, { ...look, ground: withProps }, known))).toBe(true);
+      // Not hashed yet: no props picture sent, the rest still goes. An older Tabletop sends none of it.
+      const unhashed = { idFor: (path: string | null | undefined) => (path === 'bg/p.png' || !path ? null : `id:${path}`) };
+      const late = projectBoard(state([]), 's1', all, {}, { ...look, ground: withProps }, unhashed).ground!.painted!;
+      expect(late).not.toHaveProperty('props');
+      const old = projectBoard(state([]), 's1', all, {}, { ...look, ground }, assets).ground!.painted!;
+      expect(old).not.toHaveProperty('props');
+      expect(old.settings).not.toHaveProperty('props');
+    });
+
+    it('the checks refuse a bad props picture or brush', () => {
+      const brush = { name: 'Pines', props: ['A'], density: 10, scale: 1 };
+      const extras = projectBoard(state([]), 's1', all, {}, { ...look, ground: { ...ground, painted: { ...painted, props: 'bg/p.png', settings: { ...painted.settings, props: [brush] } } } }, assets);
+      const block = extras.ground!.painted!;
+      expect(isBoardExtras(extras)).toBe(true);
+      const bad = (patch: object): boolean => isBoardExtras({ ...extras, ground: { ...extras.ground!, painted: { ...block, ...patch } } });
+      const withBrushes = (props: unknown[]): boolean => bad({ settings: { ...block.settings, props } });
+      expect(bad({ props: 7 })).toBe(false);
+      expect(withBrushes([brush, brush, brush, brush, brush, brush, brush])).toBe(false);
+      expect(withBrushes([{ ...brush, props: ['a', 'b', 'c', 'd', 'e'] }])).toBe(false);
+      expect(withBrushes([{ ...brush, props: [''] }])).toBe(false);
+      expect(withBrushes([{ ...brush, density: 500 }])).toBe(false);
+      expect(withBrushes([{ ...brush, scale: 0 }])).toBe(false);
+      expect(withBrushes([{ ...brush, props: [] }])).toBe(true);
+    });
+
+    it('the checks refuse a painted block with a bad id or too many patterns', () => {
+      const extras = projectBoard(state([]), 's1', all, {}, { ...look, ground }, assets);
+      const block = extras.ground!.painted!;
+      const pattern = block.settings.patterns[0]!;
+      for (const bad of [{ ...block, terrain: '' }, { ...block, height: 7 }, { ...block, materials: ['a', 'b', 'c', 'd', 'e'] }, { ...block, materials: [''] .concat(['x'.repeat(300)]) },
+        { ...block, settings: { ...block.settings, patterns: [pattern, pattern, pattern, pattern, pattern] } }]) {
+        expect(isBoardExtras({ ...extras, ground: { ...extras.ground!, painted: bad } }), JSON.stringify(bad)).toBe(false);
+      }
+      expect(isBoardExtras({ ...extras, ground: { ...extras.ground!, painted: undefined } })).toBe(false);
+      const settings = block.settings;
+      for (const bad of [{ ...block, settings: { ...settings, patterns: [{ ...pattern, roughness: 2.5 }] } }, { ...block, settings: { ...settings, height: { low: 5, high: -5 } } }]) {
+        expect(isBoardExtras({ ...extras, ground: { ...extras.ground!, painted: bad } }), JSON.stringify(bad)).toBe(false);
+      }
+      // A painted block on a ground that is not painted is refused.
+      expect(isBoardExtras({ ...extras, ground: { ...extras.ground!, mode: 'horizon' } })).toBe(false);
+    });
+  });
+
+  describe('lava and acid', () => {
+    const motion = { kind: 'still', amount: 0.3, direction: 90, tint: '#2a6f8a', clarity: 0.5 };
+    const lava = { kind: 'flow', amount: 0.35, direction: 90, tint: '#ff5a1f', clarity: 0, style: 'magma' };
+
+    it("each outline goes as the liquid it is, with the lava and acid motions beside the water's", () => {
+      const areas = [{ polygon: [0, 0, 0, 70, 70, 70] }, { polygon: [100, 0, 100, 70, 170, 70], liquid: 'lava' as const }, { polygon: [200, 0, 200, 70, 270, 70], liquid: 'acid' as const }];
+      const acid: { kind: string; amount: number; direction: number; tint: string; clarity: number; style?: string } = { kind: 'ripples', amount: 0.35, direction: 90, tint: '#8bd630', clarity: 0.3 };
+      const sent = projectBoard(state([]), 's1', all, {}, { ...look, water: { areas, motion, lava, acid } }, assets);
+      expect(sent.water).toEqual({ areas, motion, lava, acid });
+      expect(isBoardExtras(sent)).toBe(true);
+      // What is no liquid of Atlas's is not sent as one; the checks refuse it.
+      const odd = projectBoard(state([]), 's1', all, {}, { ...look, water: { areas: [{ polygon: [0, 0, 0, 70, 70, 70], liquid: 'slime' as never }], motion } }, assets);
+      expect(odd.water!.areas).toEqual([{ polygon: [0, 0, 0, 70, 70, 70] }]);
+      expect(isBoardExtras({ ...sent, water: { areas: [{ polygon: [0, 0, 0, 70, 70, 70], liquid: 'slime' }] } })).toBe(false);
+      expect(isBoardExtras({ ...sent, water: { ...sent.water, lava: { ...lava, tint: 'red' } } })).toBe(false);
+      // The kind of lava goes as it is; one Tabletop does not draw is its default kind; none on water or acid.
+      expect(sent.water!.lava!.style).toBe('magma');
+      const odd2 = projectBoard(state([]), 's1', all, {}, { ...look, water: { areas, motion, lava: { ...lava, style: 'plasma' }, acid: { ...acid, style: 'magma' } as typeof acid } }, assets);
+      expect([odd2.water!.lava!.style, (odd2.water!.acid as { style?: string }).style]).toEqual(['crust', undefined]);
+      expect(isBoardExtras({ ...sent, water: { ...sent.water, lava: { ...lava, style: 'x'.repeat(40) } } })).toBe(false);
+    });
+
+    it("lava's light glows from its surface: it goes with its outline, fewer corners than Atlas keeps, and no beam", () => {
+      const ring = Array.from({ length: 200 }, (_, k) => ({ x: 250 + 100 * Math.cos(k / 200 * Math.PI * 2), y: 250 + 100 * Math.sin(k / 200 * Math.PI * 2) }));
+      const glow = { id: 'glow', x: 250, y: 250, emission: { bright: 5, dim: 20, color: '#ff963c', intensity: 1, animation: 'smoulder', angle: 90 }, area: ring };
+      const sent = projectBoard(state([], [glow]), 's1', leftHalf, {}, look, assets);
+      const light = sent.lights[0]!;
+      expect(light).toMatchObject({ id: 'glow', animation: 'smoulder', angle: null });
+      expect(light.area!.length).toBe(64);
+      expect([light.area![0], light.area![1]]).toEqual([350, 250]);
+      expect(isBoardExtras(sent)).toBe(true);
+      expect(isBoardExtras({ ...sent, lights: [{ ...light, area: [0, 0, 1, 1] }] })).toBe(false);
+      expect(isBoardExtras({ ...sent, lights: [{ ...light, area: Array.from({ length: 70 }, () => 1) }] })).toBe(false);
+      // A light with no area of its own goes as before.
+      expect(projectBoard(state([], [{ ...glow, area: undefined }]), 's1', leftHalf, {}, look, assets).lights[0]).not.toHaveProperty('area');
     });
   });
 });

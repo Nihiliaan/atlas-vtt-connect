@@ -244,10 +244,10 @@ export class RemoteSceneClient implements OnlineSceneSink {
     this.feedPlayer();
   }
 
-  moveRefused(tokenId: string): void {
+  moveRefused(tokenId: string, reason?: 'not-held' | 'limit' | 'full'): void {
     if (!this.disposed) {
       this.liveDrags.delete(tokenId);
-      this.moves.refused(tokenId);
+      this.moves.refused(tokenId, reason);
     }
   }
 

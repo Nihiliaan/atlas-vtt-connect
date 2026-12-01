@@ -6,11 +6,14 @@
  * or with an API this does not understand, no token has a mini and none is drawn. Everything is checked before use
  * and nothing throws.
  */
-import type { App, EventRef } from 'obsidian';
+import { Notice, type App, type EventRef } from 'obsidian';
+import { pairingNotice } from '../../packages/atlas-host/src/index';
+import { FUSION_PROTOCOL } from '../app/online/scene/boardTypes';
 import type { MiniPlacement } from '../app/online/scene/projectForPlayers';
 import type { BoardPose, BoardSource, MiniSource } from '../app/online/scene/sceneSources';
 import type { MiniPainter } from '../app/online/view/minis/miniLayer';
-import type { BoardLook } from '../app/online/scene/sceneContracts';
+import type { BoardLook, GmCutscene } from '../app/online/scene/sceneContracts';
+import { isBoardCutscene, isCutsceneKeyName } from '../app/online/scene/boardValidation';
 import type { BoardSession } from '../app/online/tools/BoardSessionHub';
 import { asPlayerBoardFactory, type PlayerBoardFactory } from '../app/online/obsidian/playerBoardContract';
 
@@ -24,6 +27,8 @@ const NONE: Readonly<Record<string, MiniPlacement>> = Object.freeze({});
 
 interface TabletopApi {
   version: number;
+  /** The fusion step Tabletop is a build of: it must be Connect's own. */
+  fusion: number;
   placementsFor(mapPath: string): unknown;
   onChange(listener: (mapPath: string | null) => void): () => void;
 }
@@ -34,11 +39,33 @@ function isTabletopApi(value: unknown): value is TabletopApi {
   return api.version === 1 && typeof api.placementsFor === 'function' && typeof api.onChange === 'function';
 }
 
-function tabletopApi(app: App): TabletopApi | null {
-  const plugins = (app as unknown as { plugins?: { plugins?: Record<string, { api?: unknown } | undefined> } }).plugins?.plugins;
+export type PairingNotify = (message: string) => unknown;
+const showNotice: PairingNotify = (message) => new Notice(message, 0);
+/** The Tabletop versions already said not to match, so the notice shows once for each. */
+const toldOf = new WeakMap<App, Set<string>>();
+
+/**
+ * Tabletop's API, when it is a build of Connect's own fusion step. One of another step (or from before there was one)
+ * is not used at all, since the two would exchange things the other reads wrongly, and a notice names both versions.
+ */
+function tabletopApi(app: App, notify: PairingNotify = showNotice): TabletopApi | null {
+  const all = (app as unknown as { plugins?: { plugins?: Record<string, { api?: unknown } | undefined>; manifests?: Record<string, { version?: unknown } | undefined> } }).plugins;
   for (const id of PLUGIN_IDS) {
-    const api = plugins?.[id]?.api;
-    if (isTabletopApi(api)) return api;
+    const api = all?.plugins?.[id]?.api;
+    if (!isTabletopApi(api)) continue;
+    if (api.fusion === FUSION_PROTOCOL) return api;
+    const version = (name: string): string | null => {
+      const found = all?.manifests?.[name]?.version;
+      return typeof found === 'string' ? found : null;
+    };
+    const told = toldOf.get(app) ?? new Set<string>();
+    toldOf.set(app, told);
+    const key = `${id}@${version(id) ?? 'unknown'}`;
+    if (!told.has(key)) {
+      told.add(key);
+      notify(pairingNotice(version(id), version('atlas-vtt-connect')));
+    }
+    return null;
   }
   return null;
 }
@@ -164,16 +191,61 @@ export interface TabletopBoard extends BoardSource {
 }
 
 interface TabletopBoardApi {
-  boardLook(mapPath: string): unknown;
+  boardLook(mapPath: string, level?: string | null): unknown;
   onBoardChange(listener: (mapPath: string | null) => void): () => void;
   gmCamera: { camera(mapPath: string): unknown; onChange(listener: () => void): () => void };
 }
 
-function boardApi(app: App): TabletopBoardApi | null {
-  const api = tabletopApi(app) as Partial<TabletopBoardApi> | null;
+function boardApi(app: App, notify?: PairingNotify): TabletopBoardApi | null {
+  const api = tabletopApi(app, notify) as Partial<TabletopBoardApi> | null;
   const camera = api?.gmCamera as Partial<TabletopBoardApi['gmCamera']> | undefined;
   return api && typeof api.boardLook === 'function' && typeof api.onBoardChange === 'function'
     && camera && typeof camera.camera === 'function' && typeof camera.onChange === 'function' ? api as TabletopBoardApi : null;
+}
+
+/** Tabletop's running cutscene (`api.cutscene`), when it has the shape Connect reads. */
+interface CutsceneApi {
+  current(): unknown;
+  onChange(listener: () => void): () => void;
+  camera(): unknown;
+  onCamera(listener: () => void): () => void;
+}
+
+function cutsceneApi(api: TabletopBoardApi | null): CutsceneApi | null {
+  const source = (api as { cutscene?: Partial<CutsceneApi> } | null)?.cutscene;
+  return source && typeof source.current === 'function' && typeof source.onChange === 'function'
+    && typeof source.camera === 'function' && typeof source.onCamera === 'function' ? source as CutsceneApi : null;
+}
+
+/** A published run, rebuilt field by field so nothing but the checked wire shape (and the GM-side map paths) is kept. */
+function cleanCutscene(raw: unknown): GmCutscene | null {
+  const given = raw as { cutscene?: unknown; maps?: unknown } | null;
+  if (typeof given !== 'object' || given === null || !isBoardCutscene(given.cutscene)) return null;
+  const { runId, mode, look, shots, step, key } = given.cutscene;
+  const maps: Record<string, string> = {};
+  if (typeof given.maps === 'object' && given.maps !== null) {
+    for (const [name, path] of Object.entries(given.maps)) {
+      if (typeof path !== 'string') continue;
+      // A key outside the pattern would make players' decoders refuse its scene: the whole run is dropped.
+      if (!isCutsceneKeyName(name)) {
+        console.warn('[Atlas VTT Connect] Tabletop published a cutscene with a map key that is not valid; players are not sent it.');
+        return null;
+      }
+      Object.defineProperty(maps, name, { value: path, enumerable: true });
+    }
+  }
+  return {
+    cutscene: {
+      runId, mode, key,
+      look: { bars: look.bars, fadeMs: look.fadeMs, ...(look.transition ? { transition: look.transition } : {}) },
+      shots: shots.map((shot) => ({
+        key: shot.key, eye: { x: shot.eye.x, y: shot.eye.y, z: shot.eye.z }, target: { x: shot.target.x, y: shot.target.y, z: shot.target.z },
+        at: shot.at, keyframe: shot.keyframe, transition: shot.transition,
+      })),
+      step: { shot: step.shot, seq: step.seq },
+    },
+    maps,
+  };
 }
 
 const isPoint3 = (value: unknown): value is { x: number; y: number; z: number } => {
@@ -181,10 +253,13 @@ const isPoint3 = (value: unknown): value is { x: number; y: number; z: number } 
   return typeof point === 'object' && point !== null && [point.x, point.y, point.z].every((n) => typeof n === 'number' && Number.isFinite(n));
 };
 
-export function tabletopBoard(app: App): TabletopBoard {
+export function tabletopBoard(app: App, notify?: PairingNotify): TabletopBoard {
   const listeners = new Set<() => void>();
   const cameraListeners = new Set<() => void>();
+  const cutsceneListeners = new Set<() => void>();
+  const cutsceneCameraListeners = new Set<() => void>();
   let api: TabletopBoardApi | null = null;
+  let cutscenes: CutsceneApi | null = null;
   /** The session handed over, and Tabletop's release of it. */
   let session: BoardSession | null = null;
   let releaseSession: (() => void) | null = null;
@@ -212,10 +287,11 @@ export function tabletopBoard(app: App): TabletopBoard {
   };
   const emit = (): void => emitTo(listeners);
   const bind = (): void => {
-    const next = boardApi(app);
+    const next = boardApi(app, notify);
     if (next === api) return;
     for (const stop of stops.splice(0)) stop();
     api = next;
+    cutscenes = null;
     if (api) {
       try {
         stops = [api.onBoardChange(() => emit()), api.gmCamera.onChange(() => emitTo(cameraListeners))];
@@ -224,8 +300,19 @@ export function tabletopBoard(app: App): TabletopBoard {
         api = null;
       }
     }
+    const source = api ? cutsceneApi(api) : null;
+    if (source) {
+      try {
+        stops.push(source.onChange(() => emitTo(cutsceneListeners)), source.onCamera(() => emitTo(cutsceneCameraListeners)));
+        cutscenes = source;
+      } catch (error) {
+        console.warn('[Atlas VTT Connect] Could not follow the Tabletop cutscene:', error);
+      }
+    }
     handOver();
     emit();
+    // A run that was going when Tabletop went away or came back is over or new: the sender reads it again.
+    emitTo(cutsceneListeners);
   };
   const refs: EventRef[] = [
     ...[READY, OLD_READY].map((name) => app.workspace.on(name as never, (() => bind()) as never)),
@@ -234,10 +321,10 @@ export function tabletopBoard(app: App): TabletopBoard {
   bind();
   return {
     available: () => api !== null,
-    lookFor: (mapPath) => {
+    lookFor: (mapPath, level) => {
       if (!api) return null;
       try {
-        const look = api.boardLook(mapPath) as BoardLook | null;
+        const look = (level === undefined ? api.boardLook(mapPath) : api.boardLook(mapPath, level)) as BoardLook | null;
         return look && typeof look.wallHeight === 'function' ? look : null;
       } catch (error) {
         console.warn('[Atlas VTT Connect] Could not read the Tabletop board:', error);
@@ -273,14 +360,45 @@ export function tabletopBoard(app: App): TabletopBoard {
       cameraListeners.add(listener);
       return () => { cameraListeners.delete(listener); };
     },
+    cutscene: () => {
+      if (!cutscenes) return null;
+      try {
+        return cleanCutscene(cutscenes.current());
+      } catch (error) {
+        console.warn('[Atlas VTT Connect] Could not read the Tabletop cutscene:', error);
+        return null;
+      }
+    },
+    subscribeCutscene: (listener) => {
+      cutsceneListeners.add(listener);
+      return () => { cutsceneListeners.delete(listener); };
+    },
+    cutsceneCamera: () => {
+      if (!cutscenes) return null;
+      try {
+        const pose = cutscenes.camera() as Partial<BoardPose> | null;
+        return pose && isPoint3(pose.eye) && isPoint3(pose.target) ? { eye: { ...pose.eye }, target: { ...pose.target } } : null;
+      } catch (error) {
+        console.warn('[Atlas VTT Connect] Could not read the Tabletop cutscene camera:', error);
+        return null;
+      }
+    },
+    subscribeCutsceneCamera: (listener) => {
+      cutsceneCameraListeners.add(listener);
+      return () => { cutsceneCameraListeners.delete(listener); };
+    },
     dispose: () => {
       for (const ref of refs) app.workspace.offref(ref);
       for (const stop of stops.splice(0)) stop();
       session = null;
       handOver();
       api = null;
+      cutscenes = null;
+      emitTo(cutsceneListeners);
       listeners.clear();
       cameraListeners.clear();
+      cutsceneListeners.clear();
+      cutsceneCameraListeners.clear();
     },
   };
 }

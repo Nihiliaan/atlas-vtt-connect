@@ -7,7 +7,7 @@
  */
 import { swatchLaserColor } from '../tools/laserColors';
 import type { SpellChange } from '../tools/spells';
-import type { AdvantageSide, SheetRollRef } from '../tools/sheets';
+import type { AdvantageSide, SheetRollRef } from '../../../../packages/atlas-host/src/sheets/sheets';
 import type { PhysicalRoll } from '../tools/toolMessages';
 import type { ToolEvent } from '../tools/marksMessages';
 import type { TemplateChange } from '../view/tools/PlayerTools';
@@ -483,6 +483,11 @@ export class OnlineJoinService {
   /** Sends dice the player threw on Tabletop's board; false when the GM takes none or it cannot go. */
   sendDiceResult(result: PhysicalRoll): boolean {
     return this.joined?.session?.sendDiceResult(result) ?? false;
+  }
+
+  /** This tab can draw cutscenes: asks the GM to send (or stop sending) the revealed scenes of the run; false when it cannot go. */
+  sendCutsceneReady(on: boolean): boolean {
+    return this.joined?.session?.sendCutsceneReady(on) ?? false;
   }
 
   /** Asks the GM to add a template or remove one of the player's own. */

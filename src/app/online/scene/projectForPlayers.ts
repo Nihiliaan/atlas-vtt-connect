@@ -6,7 +6,8 @@
  * fields a later Atlas adds, is left out.
  */
 import { DEFAULT_INITIATIVE_RULES } from '@atlas-vtt/shared/rules';
-import { DEFAULT_CELL_NUMBER_OPACITY, DEFAULT_CONE_ANGLE, isCellNumberFormat, isHexGridType, isValidConeAngle, resolveMeasurementSettings } from '@atlas-vtt/shared/grid';
+import { DEFAULT_CELL_NUMBER_OPACITY, DEFAULT_CONE_ANGLE, isCellNumberFormat, isHexGridType, isValidConeAngle } from '../../../../packages/atlas-shared/src/index';
+import { readDragDistance, readUnitName, resolveMeasurementSettings, showsDragDistance, sideOf, tokenHeight, type MovementRules } from '../../../../packages/atlas-shared/src/index';
 import type { Character, CollectionGridDefaults, ConditionDefinition, GridState, InitiativeRules, ResourceDefinition, SceneSnapshot, TokenEntity, TokenSettings } from '@atlas-vtt/api-types';
 import { resolvePinIcon } from '../view/pinIcons';
 import type { AssetIds } from './sceneContracts';
@@ -15,6 +16,7 @@ import { finiteOr, finiteOrNull, oneOf, positiveOr, textOr, textOrNull, unitOr }
 import type { FogCoverage, Shows } from './FogCoverage';
 import { mapMatrix, type MapAlignment } from './mapPlacement';
 import { projectLiquids } from './projectLiquids';
+import { projectMeasures } from './projectMeasures';
 import { closedFrame, type LightingFrame } from './lightingFrame';
 import { DEFAULT_GRID_SIZE, tokenBounds } from './objectBounds';
 import type { PlayerViewRules } from './playerViewRules';
@@ -81,6 +83,16 @@ export interface ProjectionContext {
   initiativeRules?: InitiativeRules;
   /** The minis standing on the map's tokens (the Tabletop extension's), by token id; without it no token carries one. */
   minis?: Readonly<Record<string, MiniPlacement>>;
+  /** The map's movement (Atlas 0.15): the collection's rules and each token's speed, as the GM's Atlas reads them; without it a drag reads as a plain distance. */
+  movement?: ProjectedMovement | null;
+}
+
+/** A map's movement as the GM's Atlas reads it: its rules, and a token's speed in game units (null without one). */
+export interface ProjectedMovement {
+  readonly rules: MovementRules;
+  speedOf(token: unknown): number | null;
+  /** Whether Atlas knows the token as one of the players' characters, whatever it holds itself; without it, none is. */
+  isPlayers?(token: unknown): boolean;
 }
 
 /** A mini on a token as the Tabletop extension places it: its GLB's vault path (never sent), size and turn. */
@@ -124,7 +136,7 @@ export function projectForPlayers(state: ProjectionInput, context: ProjectionCon
   // A token the player window does not show (unseen, or only sensed) is not sent, with its nameplate and bars; nor is
   // one kept beside the map (Atlas 0.9's `offMap`), which is no part of the map.
   const seen = projectRecord(onMapTokens(objects?.tokens), (token, id) => (lighting && !lighting.seen(id) ? null : projectToken(token, id, context, cellSize)));
-  const initiative = projectInitiative(state, listedTokenIds(seen, objects?.tokens, closed), context.rules, context.resources ?? NO_RESOURCES, initiativeRules, context.resourceShows ?? COLLECTION_SHOWS);
+  const initiative = projectInitiative(state, listedTokenIds(seen, objects?.tokens, closed), context.rules, context.resources ?? NO_RESOURCES, initiativeRules, context.resourceShows ?? COLLECTION_SHOWS, context.assets);
   const tokens = withTokenLooks(withCombatantSides(seen, initiative, objects?.tokens), state);
   const fog = projectFog(objects?.fog, memo);
   return {
@@ -136,9 +148,11 @@ export function projectForPlayers(state: ProjectionInput, context: ProjectionCon
     fog: lighting ? { ...fog, ...lighting.darkness.fog } : fog,
     texts: closed ? {} : projectTexts(objects?.texts, visible, context.playerId),
     drawings: closed ? {} : projectDrawings(objects?.drawings, visible, memo, context.playerId),
+    // Atlas's kept measures (areas, rulers, auras, kept spells and templates), as Atlas's players' picture shows them.
+    measures: projectMeasures((objects as { measures?: unknown } | undefined)?.measures, { closed, seen: (tokenId) => Object.hasOwn(tokens, tokenId) }),
     widgets: curtained ? [] : projectWidgets(state, context.rules),
     initiative: curtained ? null : initiative,
-    measurement: projectMeasurement(context.collectionGrid ?? null, state.grid, context.coneAngle),
+    measurement: projectMeasurement(context.collectionGrid ?? null, state.grid, context.coneAngle, context.movement?.rules, context.rules, state.initiative?.isActive === true),
     // Only where the snapshot has pins (a stock Atlas's): an Atlas API's have none, and its stream stays as it was.
     ...(hasPins(objects) ? { pins: closed ? [] : projectPins(objects, visible, cellSize) } : {}),
     ...(context.handout !== undefined ? { handout: context.handout && !curtained ? { asset: context.assets.idFor(context.handout.path), title: context.handout.title } : null } : {}),
@@ -190,6 +204,12 @@ function hasPins(objects: unknown): boolean {
 }
 
 /** A pin's title from its note link: the heading when it names one, else the file name, without folders or extension. */
+/** The name the GM gave a pin (Atlas 0.14's `ownPinName`), trimmed and cut to Atlas's longest; null where it has none. */
+function ownPinName(name: unknown): string | null {
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  return trimmed === '' ? null : trimmed.slice(0, SCENE_LIMITS.pinName);
+}
+
 function pinTitle(notePath: string): string | null {
   const [path = '', heading] = notePath.split('#');
   const name = heading?.trim() || (path.split('/').pop() ?? '').replace(/\.md$/i, '').trim();
@@ -217,7 +237,7 @@ function projectPins(objects: unknown, visible: Shows, cellSize: number): Player
   for (const [, value] of entries) {
     if (found.length >= SCENE_LIMITS.pins) break;
     if (typeof value !== 'object' || value === null) continue;
-    const pin = value as { x?: unknown; y?: unknown; notePath?: unknown; label?: unknown; readable?: unknown; icon?: unknown };
+    const pin = value as { x?: unknown; y?: unknown; notePath?: unknown; label?: unknown; readable?: unknown; icon?: unknown; name?: unknown; showName?: unknown };
     if (pin.readable !== true || typeof pin.notePath !== 'string' || /\.atlasmap(#|$)/i.test(pin.notePath)) continue;
     const x = finiteOrNull(pin.x);
     const y = finiteOrNull(pin.y);
@@ -228,9 +248,12 @@ function projectPins(objects: unknown, visible: Shows, cellSize: number): Player
       x: finiteOr(x, 0, SCENE_RANGES.coordinate),
       y: finiteOr(y, 0, SCENE_RANGES.coordinate),
       label: typeof pin.label === 'string' && pin.label.trim() ? pin.label.trim().slice(0, SCENE_LIMITS.pinLabel) : null,
-      title: pinTitle(pin.notePath),
+      title: ownPinName(pin.name) ?? pinTitle(pin.notePath),
       icon: resolvePinIcon(pin.icon),
     };
+    // Atlas 0.14: the pin's name under it, where the GM shows it (`showsPinName`): the GM's name, else the note's.
+    const shownName = pin.showName === true ? (ownPinName(pin.name) ?? pinTitle(pin.notePath)) : null;
+    if (shownName) sent.name = shownName.slice(0, SCENE_LIMITS.pinName);
     pinNotePaths.set(sent, pin.notePath);
     found.push(sent);
   }
@@ -242,7 +265,8 @@ function projectPins(objects: unknown, visible: Shows, cellSize: number): Player
  * every cell of their in-map part (`LightingFrame.shows`, ruling L-POS) and the fog proves every cell revealed (F-POS).
  */
 function darkCovers(fog: Shows, lighting: LightingFrame): Shows {
-  return { shows: (bounds) => lighting.shows(bounds) && fog.shows(bounds) };
+  // A fill is sent where any part of it is out of the fog, dark or not: the players' darkness is drawn over it.
+  return { shows: (bounds) => lighting.shows(bounds) && fog.shows(bounds), showsSome: (bounds) => (fog.showsSome ?? fog.shows)(bounds) };
 }
 
 function projectMap(background: string | null, cellSize: number, context: ProjectionContext, liquidRecord: unknown): PlayerMap {
@@ -290,8 +314,10 @@ function projectGrid(grid: GridState | null, rules: PlayerViewRules): PlayerGrid
  * The settings Atlas's ruler and measure tool use for this map, field by field. A scene's own distance per cell
  * (`unitDistanceOverride`) is in `unitDistance`; the collection's stays as `ruleDistance`.
  */
-function projectMeasurement(collection: CollectionGridDefaults | null, grid: GridState | null, coneAngle?: number): PlayerMeasurement {
-  const settings = resolveMeasurementSettings(collection ?? undefined, grid);
+function projectMeasurement(collection: CollectionGridDefaults | null, grid: GridState | null, coneAngle?: number, movement?: MovementRules, rules?: PlayerViewRules, fight = false): PlayerMeasurement {
+  // Atlas 0.15's own reading: the extension API's types are older, and know neither `manhattan` nor a unit's name.
+  const settings = resolveMeasurementSettings((collection ?? undefined), grid);
+  const unitName = readUnitName(settings.unitName);
   // `mapConeAngle` gives only valid angles; one the page would refuse (from a share's raw grid defaults) opens a quarter circle.
   const cone = coneAngle ?? settings.coneAngle;
   const rangeBands: unknown = settings.rangeBands;
@@ -302,6 +328,7 @@ function projectMeasurement(collection: CollectionGridDefaults | null, grid: Gri
     unitDistance: finiteOr(settings.unitDistance, 5, SCENE_RANGES.unitDistance),
     ruleDistance: finiteOr(settings.ruleDistance, 5, SCENE_RANGES.unitDistance),
     diagonalRule: oneOf(PLAYER_DIAGONAL_RULES, settings.diagonalRule, 'equidistant'),
+    ...(unitName !== undefined ? { unitName } : {}),
     snapToGrid: grid?.snapToGrid ?? true,
     coneAngle: isValidConeAngle(cone) ? cone : DEFAULT_CONE_ANGLE,
     snapGrid: projectSnapGrid(grid),
@@ -309,6 +336,11 @@ function projectMeasurement(collection: CollectionGridDefaults | null, grid: Gri
       const { name, maxSquares } = (typeof band === 'object' && band !== null ? band : {}) as { name?: unknown; maxSquares?: unknown };
       return { name: textOr(name, '', SCENE_LIMITS.idLength), maxSquares: finiteOr(maxSquares, 1, SCENE_RANGES.rangeBand) };
     }),
+    // Atlas 0.15: the steps a drag reads against (only where the rules name one), and when a drag shows its distance.
+    ...(movement && movement.steps.length > 0 ? { movement: { steps: movement.steps.map(({ name, multiple, color }) => ({ name, multiple, color })), countPerTurn: movement.countPerTurn } } : {}),
+    // Whether a fight runs is the GM's to say, as Atlas asks it (players may be sent no initiative list): a drag that
+    // shows no distance now is sent as 'never', one that does as nothing.
+    ...(showsDragDistance(readDragDistance(rules?.dragDistance), fight) ? {} : { dragDistance: 'never' as const }),
   };
 }
 
@@ -373,7 +405,24 @@ function projectToken(token: TokenEntity, id: string, context: ProjectionContext
     ...(wheels.length > 0 ? { wheels } : {}),
     downed: isDowned(token, definitions),
     ...projectMini(context.minis?.[id], context),
+    ...projectMovement(token, context),
   };
+}
+
+/**
+ * A token's height (Atlas 0.15's `tokenHeight`, sent when not 0) and its speed: only for a token on the players' side
+ * (Atlas's `sideOf`) and only where the rules name steps, since Atlas shows players the reading against a speed for
+ * their own tokens only, and a speed is no use without steps.
+ */
+function projectMovement(token: TokenEntity, context: ProjectionContext): Pick<PlayerToken, 'elevation' | 'speed'> {
+  const height = tokenHeight(token as { elevation?: unknown });
+  const movement = context.movement;
+  // The players' tokens as Atlas reads them (`sideOf`: a side given, a token that sees), and the players' characters it
+  // knows from its library, which the copied `sideOf` cannot ask Atlas about.
+  const players = movement ? sideOf(token as never) === 'players' || movement.isPlayers?.(token) === true : false;
+  const counted = movement && players && movement.rules.steps.length > 0 ? movement.speedOf(token) : null;
+  const speed = counted !== null && Number.isFinite(counted) && counted > 0 ? Math.min(counted, SCENE_RANGES.speed[1]) : null;
+  return { ...(height !== 0 ? { elevation: height } : {}), ...(speed !== null ? { speed } : {}) };
 }
 
 /** A token's mini, for a token players are sent (a hidden or fogged one never is); the GLB goes by its fingerprint only. */

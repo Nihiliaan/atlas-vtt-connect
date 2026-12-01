@@ -270,6 +270,14 @@ describe('projectForPlayers', () => {
     });
   });
 
+  it('sends the Manhattan rule and the name of a custom unit, the scene\'s own name first', () => {
+    const collectionGrid = { unitType: 'custom' as const, unitName: ' mi ', unitDistance: 1, measurementMode: 'metric' as const, diagonalRule: 'manhattan' } as never;
+    expect(projectForPlayers(gmState(), context({ collectionGrid })).measurement).toMatchObject({ diagonalRule: 'manhattan', unitName: 'mi', unitType: 'custom' });
+    const grid = { ...gmState().grid!, unitNameOverride: 'ly' };
+    expect(projectForPlayers(gmState({ grid }), context({ collectionGrid })).measurement.unitName).toBe('ly');
+    expect(projectForPlayers(gmState(), context()).measurement).not.toHaveProperty('unitName');
+  });
+
   it("sends a scene's own distance per cell, keeping the collection's as the rules square", () => {
     const collectionGrid = { unitType: 'feet' as const, unitDistance: 5, measurementMode: 'metric' as const };
     const grid = { ...gmState().grid!, unitDistanceOverride: 10 };
@@ -368,6 +376,19 @@ describe('projectForPlayers fix round 1', () => {
     expect(notePathOf({ id: 'pin-0', x: 100, y: 100, label: null, title: 'The Cellar' })).toBeNull();
   });
 
+  it('sends a pin by the name the GM gave it, and that name under it where the GM shows it (Atlas 0.14)', () => {
+    const pins = {
+      a: { id: 'a', kind: 'pin', x: 100, y: 100, notePath: 'Secrets/Tavern.md', readable: true, name: '  The Rusty Mug  ' },
+      b: { id: 'b', kind: 'pin', x: 120, y: 100, notePath: 'Dock.md#North pier', readable: true, showName: true },
+      c: { id: 'c', kind: 'pin', x: 140, y: 100, notePath: 'Gate.md', readable: true, name: 'Gate', showName: true },
+      d: { id: 'd', kind: 'pin', x: 160, y: 100, notePath: 'Well.md', readable: true, name: '   ', showName: true },
+    };
+    const scene = projectForPlayers(withTokens({}, { pins } as never), context());
+    expect(scene.pins?.map((pin) => [pin.title, pin.name])).toEqual([['The Rusty Mug', undefined], ['North pier', 'North pier'], ['Gate', 'Gate'], ['Well', 'Well']]);
+    expect(isPlayerSceneBody({ ...scene, pins: [{ ...scene.pins![0]!, name: 'x'.repeat(61) }] })).toBe(false);
+    expect(isPlayerSceneBody(scene)).toBe(true);
+  });
+
   it('sends no conditions for plain tokens', () => {
     const plain = { id: 'rock', kind: 'token', x: 0, y: 0, imagePath: 'rock.png', conditions: ['prone'] } as unknown as Token;
     expect(projectForPlayers(withTokens({ rock: plain }), context()).tokens.rock?.conditions).toEqual([]);
@@ -458,5 +479,60 @@ describe('the player view rules with a curtain', () => {
     expect(pickPlayerViewRules({ ...ALL_ON, curtain: false })).not.toHaveProperty('curtain');
     expect(samePlayerViewRules(pickPlayerViewRules({ ...ALL_ON, curtain: true }), pickPlayerViewRules(ALL_ON))).toBe(false);
     expect(samePlayerViewRules(pickPlayerViewRules(ALL_ON), pickPlayerViewRules({ ...ALL_ON, curtain: false }))).toBe(true);
+  });
+});
+
+describe('token height and speed, and the movement rules (Atlas 0.15)', () => {
+  const steps = [{ name: 'Move', multiple: 1, color: '#22c55e' }, { name: 'Dash', multiple: 2, color: '#eab308' }];
+  const movement = (speedOf: (token: unknown) => number | null = () => 30, ruleSteps: typeof steps = steps) => ({ rules: { steps: ruleSteps, countPerTurn: true, speed: 30 }, speedOf });
+  const party = (overrides: Partial<Character> = {}): Character => hero({ vision: { enabled: true }, ...overrides } as Partial<Character>);
+
+  it("sends every token's height, and a speed only for a token on the players' side, where the rules name steps", () => {
+    const tokens = { hero: party({ elevation: 10 } as Partial<Character>), goblin: hero({ id: 'goblin', x: 300, elevation: -5 } as Partial<Character>) };
+    const scene = projectForPlayers(withTokens(tokens), context({ movement: movement() }));
+    expect(scene.tokens.hero).toMatchObject({ elevation: 10, speed: 30 });
+    expect(scene.tokens.goblin?.elevation).toBe(-5);
+    expect(scene.tokens.goblin).not.toHaveProperty('speed');
+    expect(scene.measurement.movement).toEqual({ steps, countPerTurn: true });
+  });
+
+  it("sends the speed of a player character Atlas knows as one, whatever it holds itself (no side, no vision)", () => {
+    const pc = hero({ id: 'pc' });
+    const known = { ...movement(), isPlayers: (token: unknown) => (token as { id?: string }).id === 'pc' };
+    expect(projectForPlayers(withTokens({ pc }), context({ movement: known })).tokens.pc?.speed).toBe(30);
+    expect(projectForPlayers(withTokens({ pc }), context({ movement: movement() })).tokens.pc).not.toHaveProperty('speed');
+  });
+
+  it('sends no height that is none, and no speed that is none', () => {
+    for (const elevation of ['x', Number.NaN, 0]) {
+      const scene = projectForPlayers(withTokens({ hero: party({ elevation } as Partial<Character>) }), context({ movement: movement() }));
+      expect(scene.tokens.hero, String(elevation)).not.toHaveProperty('elevation');
+    }
+    for (const speed of [-5, 0, Number.NaN, null]) {
+      const scene = projectForPlayers(withTokens({ hero: party() }), context({ movement: movement(() => speed) }));
+      expect(scene.tokens.hero, String(speed)).not.toHaveProperty('speed');
+    }
+  });
+
+  it('sends no steps and no speed where the rules name no step', () => {
+    const scene = projectForPlayers(withTokens({ hero: party() }), context({ movement: movement(() => 30, []) }));
+    expect(scene.measurement).not.toHaveProperty('movement');
+    expect(scene.tokens.hero).not.toHaveProperty('speed');
+    expect(projectForPlayers(withTokens({ hero: party() }), context()).measurement).not.toHaveProperty('movement');
+  });
+
+  it("carries the GM's choice of when a drag shows its distance, settled by whether a fight runs", () => {
+    // 'Only in a fight' is the GM's to decide (Atlas asks whether a fight runs): players may be sent no initiative list.
+    const inFight = (isActive: boolean) => ({ ...gmState(), initiative: { ...createDefaultInitiativeState(), isActive } }) as SceneSnapshot;
+    const calm = projectForPlayers(inFight(false), context({ rules: { ...ALL_ON, dragDistance: 'combat' } }));
+    expect(calm.measurement.dragDistance).toBe('never');
+    const fighting = projectForPlayers(inFight(true), context({ rules: { ...ALL_OFF, dragDistance: 'combat' } }));
+    expect(fighting.initiative).toBeNull();
+    expect(fighting.measurement).not.toHaveProperty('dragDistance');
+    expect(projectForPlayers(inFight(true), context({ rules: { ...ALL_ON, dragDistance: 'never' } })).measurement.dragDistance).toBe('never');
+    expect(projectForPlayers(withTokens({}), context()).measurement).not.toHaveProperty('dragDistance');
+    expect(pickPlayerViewRules({ ...ALL_ON, dragDistance: 'never' }).dragDistance).toBe('never');
+    expect(pickPlayerViewRules({ ...ALL_ON, dragDistance: 'sometimes' as never })).not.toHaveProperty('dragDistance');
+    expect(samePlayerViewRules(pickPlayerViewRules({ ...ALL_ON, dragDistance: 'never' }), pickPlayerViewRules(ALL_ON))).toBe(false);
   });
 });

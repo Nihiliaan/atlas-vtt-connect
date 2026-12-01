@@ -7,23 +7,26 @@ import type { DiceSelection } from '@atlas-vtt/shared/rules';
 import { decodeControl, encodeControl, type DeviceProof, type PresencePlayer, type TableProof, type ControlMessage } from './protocol';
 import { loadTokenKeys, saveTokenKeys } from './control/tokenKeyVault';
 import { PlayerSceneInbox } from './playerSessionScene';
-import type { BoardCamera, BoardExtras } from './scene/boardTypes';
+import type { BoardCamera, BoardCutscene, BoardExtras, CutsceneCamera } from './scene/boardTypes';
+import { CutsceneExtrasInbox, mergeBoardExtras } from './scene/cutsceneExtrasInbox';
 import type { SceneCamera } from './scene/sceneCamera';
 import type { TokenDragWirePhase } from './protocol';
 import type { PlayerNativeLighting, PlayerScene, ScenePoint } from './scene/sceneTypes';
 import type { DiceLogEntry, OfferedDiceRules, PhysicalRoll, PlayerLaser } from './tools/toolMessages';
 import type { ToolEvent } from './tools/marksMessages';
-import type { AdvantageSide, SheetRollRef, TokenSheet } from './tools/sheets';
+import type { AdvantageSide, SheetRollRef, TokenSheet } from '../../../packages/atlas-host/src/sheets/sheets';
 import type { PinNoteAnswer } from './tools/pinNotes';
 import type { PlayerPing } from './tools/pings';
 import type { MapTemplate } from './tools/templates';
 import type { MapSpell, SpellChange, SpellRequest } from './tools/spells';
-import { joinAsks } from './tools/spells';
+import { isCastName, isSpellAbout, type SpellAbout, isSpellRules, type SpellRules, joinAsks } from './tools/spells';
 import type { TemplateChange } from './view/tools/PlayerTools';
 import type { ArPose } from './tools/arViews';
 import type { ArSurvey } from './tools/arTable';
 import { channelPort } from './transport/channelPort';
 import type { ChannelPort, ClientTransport, PeerLink } from './transport/types';
+import { FUSION_PROTOCOL } from './scene/boardTypes';
+import { SceneMarks } from './tools/sceneMarks';
 
 export type PlayerStatus = 'connecting' | 'waiting' | 'admitted' | 'denied' | 'lost';
 
@@ -76,8 +79,8 @@ export interface PlayerSessionOptions {
   onCamera?(camera: SceneCamera): void;
   /** The tokens this player may move, see by, and per-token 4-bit permissions; empty once the session is over. */
   onControl?(tokenIds: readonly string[], sightIds?: readonly string[], permissions?: Readonly<Record<string, number>>): void;
-  /** The GM refused this player's move of the token. */
-  onMoveRefused?(tokenId: string): void;
+  /** The GM refused this player's move of the token; `reason` where the GM gave one (`not-held`: its Atlas is on another map). */
+  onMoveRefused?(tokenId: string, reason?: 'not-held' | 'limit' | 'full'): void;
   /** The scene shown was paused (the GM is on another scene) or is live again. */
   onSceneState?(paused: boolean): void;
   /** The dice look the GM's collection throws in for the scene shown (a full look id), or null; the web page ignores it. */
@@ -96,9 +99,15 @@ export interface PlayerSessionOptions {
   onSheets?(entries: readonly TokenSheet[]): void;
   /** Someone else's ping, for the scene `sceneId`. */
   onPing?(ping: PlayerPing): void;
-  /** Every lasting template on the scene `sceneId`, whenever they change. */
+  /**
+   * The scene's measures flat on the map (Atlas's kept measures: areas, rulers, templates, spells), whenever they
+   * change: worked out from the scene (`SceneMarks`), never sent as a list.
+   */
   onTemplates?(sceneId: string, templates: readonly MapTemplate[]): void;
-  /** Every spell on the scene `sceneId`, whenever they change, and the spells the GM asks of the player's tokens there. */
+  /**
+   * The scene's spells (those kept in its measures, and an instantaneous one while it goes off), whenever they change,
+   * and the spells the GM asks of the player's tokens there.
+   */
   onSpells?(sceneId: string, spells: readonly MapSpell[], asks: readonly SpellRequest[]): void;
   /** The player's own colour, sent on each admission (null: the one their place gives). */
   color?(): string | null;
@@ -110,6 +119,14 @@ export interface PlayerSessionOptions {
   onBoardExtras?(extras: BoardExtras | null): void;
   /** The GM's 3D camera of the scene, or null. */
   onBoardCamera?(camera: BoardCamera | null): void;
+  /** The cutscene running now (again whenever it changes); null when it ends, the link drops, the GM says bye or the player leaves. */
+  onCutscene?(cutscene: BoardCutscene | null): void;
+  /** The revealed scene of the run's map `key`. */
+  onCutsceneScene?(runId: string, key: string, scene: PlayerScene): void;
+  /** The board extras of the run's map `key`, whole once every part of one `seq` is here. */
+  onCutsceneExtras?(runId: string, key: string, extras: BoardExtras): void;
+  /** The GM's camera in a live run. */
+  onCutsceneCamera?(runId: string, camera: CutsceneCamera): void;
   /** An Obsidian player's device proof for the link's table, sent with every join of this session. */
   device?: DeviceProof;
   /**
@@ -144,13 +161,23 @@ export class PlayerSession {
   private tableProof: TableProof | null = null;
   /** The latest board offer took `dice-result`. */
   private takesDiceResults = false;
+  /** A cutscene was announced and not yet ended: the next end tells the view. */
+  private cutsceneOn = false;
+  /** The client asked for the revealed scenes (`cutscene-ready`): asked again on every admission. */
+  private cutsceneReady = false;
+  private readonly cutsceneExtras = new CutsceneExtrasInbox();
 
   private readonly inbox: PlayerSceneInbox;
+  /** What the views draw of the scene's measures, worked out from each scene as it arrives. */
+  private readonly marks = new SceneMarks({
+    templates: (sceneId, templates) => this.options.onTemplates?.(sceneId, templates),
+    spells: (sceneId, spells, asks) => this.options.onSpells?.(sceneId, spells, asks),
+  });
 
   constructor(private readonly options: PlayerSessionOptions) {
     this.inbox = new PlayerSceneInbox({
       sendResync: (seq) => this.link?.send('control', encodeControl({ v: 1, type: 'scene-resync', seq })),
-      onScene: (scene) => this.options.onScene?.(scene),
+      onScene: (scene) => { this.options.onScene?.(scene); this.marks.scene(scene); },
       onLighting: (lighting, sceneId) => this.options.onLighting?.(lighting, sceneId),
       onCamera: (camera) => this.options.onCamera?.(camera),
       onPaused: (paused) => this.options.onSceneState?.(paused),
@@ -299,6 +326,24 @@ export class PlayerSession {
     return true;
   }
 
+  /**
+   * This client can draw cutscenes: asks the GM to send (or stop sending) the revealed scenes of the run. Remembered, and
+   * asked again on every admission (a reconnect's GM has forgotten it); false when it cannot go now.
+   */
+  sendCutsceneReady(on: boolean): boolean {
+    this.cutsceneReady = on;
+    if (this.finished || this.state.status !== 'admitted' || !this.link) return false;
+    this.link.send('control', encodeControl({ v: 1, type: 'cutscene-ready', on }));
+    return true;
+  }
+
+  /** The cutscene is over for this client (it ended, the link dropped, the GM left or the player did): the view is told once. */
+  private endCutscene(): void {
+    this.cutsceneExtras.clear();
+    if (!this.cutsceneOn) return;
+    this.cutsceneOn = false;
+    this.options.onCutscene?.(null);
+  }
   start(): void {
     if (this.started) return;
     this.started = true;
@@ -311,6 +356,8 @@ export class PlayerSession {
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.inbox.dispose();
+    this.marks.dispose();
+    this.endCutscene();
     this.leaveAssets();
     this.link?.send('control', encodeControl({ v: 1, type: 'bye', reason: 'left' }));
     this.link?.close();
@@ -327,6 +374,7 @@ export class PlayerSession {
     this.retryTimer = null;
     const old = this.link;
     this.link = null;
+    this.endCutscene();
     if (old && this.assetLink === old) this.leaveAssets();
     old?.close();
     this.attempt = 0;
@@ -358,10 +406,10 @@ export class PlayerSession {
     });
     link.onClose(() => {
       if (this.assetLink === link) this.leaveAssets();
-      if (this.link === link) { this.link = null; this.dropped(); }
+      if (this.link === link) { this.link = null; this.endCutscene(); this.dropped(); }
     });
     link.send('control', encodeControl({
-      v: 1, type: 'join', name: this.options.name, playerKey: this.options.playerKey,
+      v: 1, type: 'join', fusion: FUSION_PROTOCOL, name: this.options.name, playerKey: this.options.playerKey,
       client: { kind: this.options.clientKind ?? 'web', version: this.options.clientVersion },
       ...(this.options.device ? { device: this.options.device } : {}),
     }));
@@ -381,6 +429,7 @@ export class PlayerSession {
         this.attempt = 0;
         // A new admission takes no thrown dice until the GM offers them again (it does right after).
         this.takesDiceResults = false;
+        if (this.cutsceneReady) link.send('control', encodeControl({ v: 1, type: 'cutscene-ready', on: true }));
         this.tableProof = message.table ?? null;
         this.update({ status: 'admitted', playerId: message.playerId, title: message.session.title, reason: null });
         {
@@ -418,7 +467,7 @@ export class PlayerSession {
         saveTokenKeys(this.options.hostId, message.keys);
         break;
       case 'token-move-refused':
-        this.options.onMoveRefused?.(message.tokenId);
+        this.options.onMoveRefused?.(message.tokenId, message.reason);
         break;
       case 'dice-log':
         this.options.onDiceLog?.(message.entries, message.replay);
@@ -429,11 +478,15 @@ export class PlayerSession {
       case 'token-sheets':
         this.options.onSheets?.(message.entries);
         break;
-      case 'map-spells':
-        this.options.onSpells?.(message.sceneId, message.spells, joinAsks(message.asks ?? [], message.askWords));
+      case 'spell-asks':
+        this.marks.asks(message.sceneId, joinAsks(message.asks, message.askWords, message.askRules));
         break;
-      case 'map-templates':
-        this.options.onTemplates?.(message.sceneId, message.templates);
+      case 'spell-flash':
+        this.marks.flash(message.sceneId, message.cast);
+        break;
+      case 'map-refused':
+        // Said as a refused move is, with the reason's own words: Atlas is on another map, a limit, a full level.
+        this.options.onMoveRefused?.('', message.reason);
         break;
       case 'pin-note':
         this.options.onPinNote?.({ sceneId: message.sceneId, pinId: message.pinId, note: message.note });
@@ -455,6 +508,24 @@ export class PlayerSession {
         break;
       case 'board-camera':
         this.options.onBoardCamera?.(message.camera);
+        break;
+      case 'cutscene':
+        if (message.cutscene === null) this.endCutscene();
+        else {
+          this.cutsceneOn = true;
+          this.options.onCutscene?.(message.cutscene);
+        }
+        break;
+      case 'cutscene-scene':
+        this.options.onCutsceneScene?.(message.runId, message.key, message.scene);
+        break;
+      case 'cutscene-extras': {
+        const whole = this.cutsceneExtras.part(message.runId, message.key, message.seq, message.part, message.parts, message.extras);
+        if (whole) this.options.onCutsceneExtras?.(message.runId, message.key, whole);
+        break;
+      }
+      case 'cutscene-camera':
+        this.options.onCutsceneCamera?.(message.runId, { eye: message.eye, target: message.target });
         break;
       case 'laser':
         // Only the GM's relays carry `from`.
@@ -516,9 +587,7 @@ export class PlayerSession {
     this.board.parts[part] = extras;
     if (this.board.parts.some((entry) => entry === undefined)) return;
     const [first, ...rest] = this.board.parts as Array<BoardExtras | null>;
-    const whole = first ? rest.reduce<BoardExtras>((sum, next) => (next ? {
-      ...sum, walls: [...sum.walls, ...next.walls], lights: [...sum.lights, ...next.lights], props: [...sum.props, ...next.props],
-    } : sum), first) : null;
+    const whole = first ? mergeBoardExtras(first, rest.filter((next): next is BoardExtras => next !== null)) : null;
     this.options.onBoardExtras?.(whole);
   }
 
@@ -545,6 +614,8 @@ export class PlayerSession {
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.inbox.dispose();
+    this.marks.dispose();
+    this.endCutscene();
     this.leaveAssets();
     this.setControlled([]);
     this.update({ status, reason });
@@ -590,8 +661,13 @@ export class PlayerSession {
 }
 
 /** A spell change as `map-spell` carries it. */
-function spellParts(change: SpellChange): { add: MapSpell['spell']; request?: string } | { remove: string } | { clear: true } | { decline: string } {
-  if ('add' in change) return { add: change.add, ...(change.request !== undefined ? { request: change.request } : {}) };
+function spellParts(change: SpellChange): { add: MapSpell['spell']; request?: string; rules?: SpellRules; name?: string; about?: SpellAbout } | { remove: string } | { clear: true } | { decline: string } {
+  if ('add' in change) {
+    return {
+      add: change.add, ...(change.request !== undefined ? { request: change.request } : {}), ...(change.rules !== undefined && isSpellRules(change.rules) ? { rules: change.rules } : {}),
+      ...(isCastName(change.name) ? { name: change.name } : {}), ...(change.about !== undefined && isSpellAbout(change.about) ? { about: change.about } : {}),
+    };
+  }
   if ('remove' in change) return { remove: change.remove };
   if ('decline' in change) return { decline: change.decline };
   return { clear: true };

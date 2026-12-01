@@ -4,13 +4,13 @@
  * cameras and what others do; it hands back the player's moves, pings, lasers, templates, pins and hovers. Tabletop
  * keeps a copy of these shapes (`src/connectContract.ts`); they must stay the same.
  */
-import type { BoardCamera, BoardExtras, BoardPoint } from '../scene/boardTypes';
+import type { BoardCamera, BoardExtras, BoardPoint, CutsceneCamera } from '../scene/boardTypes';
 import type { SceneCamera } from '../scene/sceneCamera';
 import type { PlayerScene, ScenePoint } from '../scene/sceneTypes';
 import type { PlayerPing } from '../tools/pings';
 import type { MapTemplate } from '../tools/templates';
 import type { ArPose } from '../tools/arViews';
-import type { SheetRollRef } from '../tools/sheets';
+import type { SheetRollRef } from '../../../../packages/atlas-host/src/sheets/sheets';
 import type { OfferedDiceRules, PhysicalRoll, PlayerLaser } from '../tools/toolMessages';
 import type { TemplateChange } from '../view/tools/PlayerTools';
 import type { MapSpell, SpellChange, SpellRequest } from '../tools/spells';
@@ -38,6 +38,16 @@ export interface PlayerBoardHost {
   sendDiceResult?(result: PhysicalRoll): boolean;
   /** The rules of the player's map as the GM offered them; null for the default rules. */
   diceRules?(): OfferedDiceRules | null;
+  /** A run handed back (`PlayerCutsceneOptions.handBack`) is at its black: Connect puts the view it had back and disposes this board. */
+  cutsceneOver?(): void;
+}
+
+/** How `setCutscene` starts and ends a run on a player's board (Tabletop has the same shape). */
+export interface PlayerCutsceneOptions {
+  /** Connect has just made this board for the run, over a view it faded to black itself (or joins mid-run): no enter fade. */
+  startBlack?: boolean;
+  /** At the leave fade's black the board does not reload its own scene: it calls `host.cutsceneOver()` and stays black. */
+  handBack?: boolean;
 }
 
 export type PlayerBoardTool = 'move' | 'measure' | 'template' | 'laser' | 'ping';
@@ -61,7 +71,8 @@ export interface PlayerBoardHandle {
   setControlled(tokenIds: readonly string[]): void;
   setConnected(connected: boolean): void;
   setPaused(paused: boolean): void;
-  moveRefused(tokenId: string): void;
+  /** `reason`: `not-held` when the GM's Atlas is on another map just now (a board that does not know it shows its plain refusal). */
+  moveRefused(tokenId: string, reason?: 'not-held' | 'limit' | 'full'): void;
   setPlayers(order: readonly string[], self: string | null): void;
   selectTool(tool: PlayerBoardTool): void;
   selectShape(shape: 'line' | 'circle' | 'cone'): void;
@@ -120,6 +131,14 @@ export interface PlayerBoardHandle {
    * which the GM would refuse, so Connect asks for a reroll only of a board that says so.
    */
   readonly rerolls?: true;
+  /** This board plays cutscenes locally; absent from an older Tabletop. Connect trusts it only with the three methods below. */
+  readonly cutscenes?: true;
+  /** The run (a `BoardCutscene`, whenever it changes); null ends it. */
+  setCutscene?(cutscene: unknown, options?: PlayerCutsceneOptions): void;
+  /** The revealed scene of the map `key` for the run `runId`, and its board extras; sent again whenever either changes. */
+  setCutsceneScene?(runId: string, key: string, scene: unknown, extras: BoardExtras | null): void;
+  /** Live only: the GM's camera, a goal the board eases towards. */
+  setCutsceneCamera?(runId: string, camera: CutsceneCamera): void;
 }
 
 /** What the board throws: dice by kind, the modifier, and the sheet roll it is for, handed back with the result unchanged. */

@@ -36,6 +36,31 @@ describe.each(HUB_PATHS)('token moves on the GM side, $atlas', ({ tabs }) => {
     w.finish();
   });
 
+  it('refuses a move while a cutscene runs, and accepts it again after the end', async () => {
+    let running = true;
+    const w = controlWorld({ cutscene: { running: () => running } });
+    const a = await withHero(w);
+    a.move('hero', 300, 150);
+    expect(a.refusals()).toEqual(['hero']);
+    expect(w.token('hero')).toMatchObject({ x: 140, y: 140 });
+    expect(w.undoSteps()).toBe(0);
+    running = false;
+    await vi.advanceTimersByTimeAsync(1100);
+    a.move('hero', 300, 150);
+    expect(a.refusals()).toEqual(['hero']);
+    expect(w.token('hero')).toMatchObject({ x: 315, y: 175 });
+    w.finish();
+  });
+
+  it('gives no reason for a refusal that is not about the map Atlas holds', async () => {
+    const w = controlWorld();
+    const a = await withHero(w);
+    a.move('ally', 300, 150);
+    expect(a.refusals()).toEqual(['ally']);
+    expect(a.refusalReasons()).toEqual([undefined]);
+    w.finish();
+  });
+
   it('refuses a move of a token the player does not control', async () => {
     const w = controlWorld();
     const a = await withHero(w);
@@ -101,6 +126,8 @@ describe.each(HUB_PATHS)('token moves on the GM side, $atlas', ({ tabs }) => {
     expect(w.broadcaster.currentProjection()?.sceneId).toBe(sceneId);
     a.move('hero', 300, 150, sceneId);
     expect(a.refusals()).toEqual(['hero']);
+    // The GM's Atlas holds another map: the player is told so, and may try again.
+    expect(a.refusalReasons()).toEqual(['not-held']);
     expect(w.token('hero')).toMatchObject({ x: 140, y: 140 });
     expect(w.undoSteps()).toBe(0);
     w.finish();
@@ -112,6 +139,7 @@ describe.each(HUB_PATHS)('token moves on the GM side, $atlas', ({ tabs }) => {
     w.store.setState({ isMapLoading: true });
     a.move('hero', 300, 150);
     expect(a.refusals()).toEqual(['hero']);
+    expect(a.refusalReasons()).toEqual(['not-held']);
     w.finish();
   });
 
@@ -247,7 +275,7 @@ describe.each(HUB_PATHS)('token moves on the GM side, $atlas', ({ tabs }) => {
       const decoded = decodeControl(data);
       if (decoded.kind === 'message') received.push(decoded.message);
     });
-    link.send('control', encodeControl({ v: 1, type: 'join', name: 'Eve', playerKey: 'eve', client: { kind: 'web', version: '1' } }));
+    link.send('control', encodeControl({ v: 1, type: 'join', fusion: 4, name: 'Eve', playerKey: 'eve', client: { kind: 'web', version: '1' } }));
     const sceneId = w.broadcaster.currentProjection()!.sceneId;
     link.send('control', encodeControl({ v: 1, type: 'token-move', sceneId, tokenId: 'hero', x: 300, y: 150 }));
     expect(w.token('hero')).toMatchObject({ x: 140, y: 140 });
@@ -266,8 +294,8 @@ describe.each(HUB_PATHS)('players move only on their turn, $atlas', ({ tabs }) =
     imagePath: '', isActive, isDefeated: false, isNPC: false, order,
   });
   /** A fight between the hero and the ally, shown to players; both tokens belong to the player. */
-  async function fight(movesOnTurn: () => boolean) {
-    const w = controlWorld({ movesOnTurn });
+  async function fight(movesOnTurn: () => boolean, rules: { showInitiative?: boolean } = {}) {
+    const w = controlWorld({ movesOnTurn, scene: { rules } });
     w.present();
     const a = await w.join('A');
     w.control.set('hero', a.playerId, true);
@@ -305,7 +333,7 @@ describe.each(HUB_PATHS)('players move only on their turn, $atlas', ({ tabs }) =
     w.finish();
   });
 
-  it('holds nothing without the setting, with no fight running, or with the tracker closed', async () => {
+  it('holds nothing without the setting or with no fight running', async () => {
     const off = await fight(() => false);
     off.start('ally');
     await off.w.tick();
@@ -318,12 +346,27 @@ describe.each(HUB_PATHS)('players move only on their turn, $atlas', ({ tabs }) =
     idle.a.move('hero', 300, 150);
     expect(idle.a.refusals()).toEqual([]);
     idle.w.finish();
+  });
+
+  // Atlas 0.18 (commit ca0a5038, online/gm/turnShare.ts): the hold lasts the whole fight, whatever players are shown of it.
+  it('keeps holding with the tracker closed, and with the list hidden from players', async () => {
     const closed = await fight(() => true);
     closed.start('ally');
     closed.w.store.setState({ initiativeTrackerOpen: false });
     await closed.w.tick();
     closed.a.move('hero', 300, 150);
-    expect(closed.a.refusals()).toEqual([]);
+    expect(closed.a.refusals()).toEqual(['hero']);
+    expect(closed.w.token('hero')).toMatchObject({ x: 140, y: 140 });
+    closed.a.move('ally', 400, 150);
+    expect(closed.a.refusals()).toEqual(['hero']);
     closed.w.finish();
+    const hidden = await fight(() => true, { showInitiative: false });
+    hidden.start('ally');
+    await hidden.w.tick();
+    hidden.a.move('hero', 300, 150);
+    expect(hidden.a.refusals()).toEqual(['hero']);
+    hidden.a.move('ally', 400, 150);
+    expect(hidden.a.refusals()).toEqual(['hero']);
+    hidden.w.finish();
   });
 });

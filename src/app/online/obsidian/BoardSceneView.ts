@@ -11,14 +11,14 @@ import { NOTE_WAIT_MS, type ToolState } from '../../../../online-client/mapView.
 import { NoteView, type NoteViewOptions } from '../../../../online-client/noteView.mts';
 import { StatblockPreviewView } from '../../../../online-client/statblockPreviewView.mts';
 import type { DecodedImage } from '../assets/AssetLoader';
-import type { BoardCamera, BoardExtras } from '../scene/boardTypes';
+import type { BoardCamera, BoardCutscene, BoardExtras, CutsceneCamera } from '../scene/boardTypes';
 import type { SceneCamera } from '../scene/sceneCamera';
 import type { ArPose } from '../tools/arViews';
 import type { ArTable } from '../tools/arTable';
 import type { PlayerScene, ScenePoint } from '../scene/sceneTypes';
 import type { PinNoteAnswer } from '../tools/pinNotes';
 import type { PlayerPing } from '../tools/pings';
-import type { TokenSheet } from '../tools/sheets';
+import type { TokenSheet } from '../../../../packages/atlas-host/src/sheets/sheets';
 import type { MapTemplate, TemplateShape } from '../tools/templates';
 import type { MapSpell, SpellChange, SpellRequest } from '../tools/spells';
 import type { OfferedDiceRules, PhysicalRoll, PlayerLaser } from '../tools/toolMessages';
@@ -26,7 +26,7 @@ import { conditionRows } from '../view/tokenHover';
 import type { MeasureChoice } from '../view/tools/MeasureTool';
 import type { PlayerTool, TemplateChange } from '../view/tools/PlayerTools';
 import { nextTurnOf, turnNotice, turnOf } from '../view/turns';
-import type { AugmentedView, PlayerBoardFactory, PlayerBoardHandle, PlayerDiceRequest, RoomPlace } from './playerBoardContract';
+import type { AugmentedView, PlayerBoardFactory, PlayerBoardHandle, PlayerCutsceneOptions, PlayerDiceRequest, RoomPlace } from './playerBoardContract';
 import type { SceneViewport } from './sceneViewport';
 
 export interface BoardSceneViewOptions {
@@ -51,6 +51,8 @@ export interface BoardSceneViewOptions {
   /** The dice rules of the player's map, as the GM offered them; null for the default. */
   diceRules?(): OfferedDiceRules | null;
   onToolsChange(): void;
+  /** A run handed back reached its black: the tab puts back the view it had. */
+  onCutsceneOver?(): void;
   hoverCard: HTMLElement;
   statblockPreview: HTMLElement;
   initiative: HTMLElement;
@@ -94,6 +96,7 @@ export class BoardSceneView implements SceneViewport {
       openPin: (pinId) => this.openPin(pinId),
       hover: (tokenId, client, modifier) => this.hover(tokenId, client, modifier),
       toolsChanged: () => options.onToolsChange(),
+      ...(options.onCutsceneOver ? { cutsceneOver: () => options.onCutsceneOver?.() } : {}),
       ...(options.sendDiceResult ? {
         sendDiceResult: (result: PhysicalRoll) => options.sendDiceResult?.(result) ?? false,
         diceRules: () => options.diceRules?.() ?? null,
@@ -148,7 +151,7 @@ export class BoardSceneView implements SceneViewport {
   }
 
   setConnected(connected: boolean): void { this.board.setConnected(connected); }
-  moveRefused(tokenId: string): void { this.board.moveRefused(tokenId); }
+  moveRefused(tokenId: string, reason?: 'not-held' | 'limit' | 'full'): void { this.board.moveRefused(tokenId, reason); }
   setPaused(paused: boolean): void { this.board.setPaused(paused); }
   selectTool(tool: PlayerTool): void { this.board.selectTool(tool); }
   followGm(): void { this.board.followGm(); }
@@ -167,7 +170,8 @@ export class BoardSceneView implements SceneViewport {
     this.options.onToolsChange();
   }
   setPlayers(order: readonly string[], self: string | null): void { this.board.setPlayers(order, self); }
-  receiveTemplates(sceneId: string, templates: readonly MapTemplate[]): void { this.board.receiveTemplates(sceneId, templates); }
+  // A kept spell's flat mark is left out: the board draws its 3D shape (`receiveSpells`).
+  receiveTemplates(sceneId: string, templates: readonly MapTemplate[]): void { this.board.receiveTemplates(sceneId, templates.filter((template) => template.kind !== 'spell')); }
   /** The scene's spells (a Tabletop without spells draws none). */
   receiveSpells(sceneId: string, spells: readonly MapSpell[], asks: readonly SpellRequest[] = []): void { this.board.receiveSpells?.(sceneId, spells, asks); }
   receivePing(ping: PlayerPing): void { this.board.receivePing(ping); }
@@ -232,6 +236,26 @@ export class BoardSceneView implements SceneViewport {
   /** In augmented reality: where the phone's camera is over the map, for the GM's eye; null otherwise (or an older Tabletop). */
   arViewer(): ArPose | null {
     return this.board.arViewer?.() ?? null;
+  }
+
+  /** Whether the board plays cutscenes: it says so and has all three methods (an older Tabletop's does not). */
+  get playsCutscenes(): boolean {
+    const board = this.board;
+    return board.cutscenes === true && typeof board.setCutscene === 'function'
+      && typeof board.setCutsceneScene === 'function' && typeof board.setCutsceneCamera === 'function';
+  }
+
+  /** The run (null ends it); a board that plays none ignores it. */
+  setCutscene(cutscene: BoardCutscene | null, options?: PlayerCutsceneOptions): void {
+    if (this.playsCutscenes) this.board.setCutscene?.(cutscene, options);
+  }
+
+  setCutsceneScene(runId: string, key: string, scene: unknown, extras: BoardExtras | null): void {
+    if (this.playsCutscenes) this.board.setCutsceneScene?.(runId, key, scene, extras);
+  }
+
+  setCutsceneCamera(runId: string, camera: CutsceneCamera): void {
+    if (this.playsCutscenes) this.board.setCutsceneCamera?.(runId, camera);
   }
 
   /** Whether the board throws dice (an older Tabletop's has none). */

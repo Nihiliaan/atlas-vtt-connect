@@ -6,7 +6,7 @@
  * design: it depends on private shapes of those objects, so every member is checked before use and a failed check turns
  * that capability off (`has()` is false) or makes the call fail closed, rather than throwing. What it provides:
  * `views` (with `showTab`, so `scene-tabs`), `presentation`, `rules` (the defaults), `settings`, `storage`, `lighting`
- * (`stockLighting/`, which fails closed: a lit scene whose lighting cannot be read shows players nothing), `tokens`
+ * (`packages/atlas-host/src/lighting/`, which fails closed: a lit scene whose lighting cannot be read shows players nothing), `tokens`
  * (`stockTokens/`: players' moves, stopped at walls on a lit scene), `dice` (`stockDice/`), `lasers` (`stockLasers/`)
  * and `ui` (`stockUi/`: a floating dock and panels, in place of the slots stock Atlas does not have). Not provided:
  * `scenes`, `bundles` and `collections` (sharing notes and maps, per-collection rules).
@@ -14,17 +14,22 @@
 import { tabletopBoardViews } from './tabletopMinis';
 import { backgroundOfLevel, levelHeld, objectsOnLevel, shownLevel } from './stockLevels';
 import { effectiveAlignment } from '../app/online/scene/mapPlacement';
-import { normalizePath, type App, type Plugin } from 'obsidian';
+import { normalizePath, TFile, type App, type Plugin } from 'obsidian';
 import type {
   AtlasApi, AtlasCapability, AtlasEvents, AtlasExtension, AtlasSettingKey, AtlasSettingsView, ConnectingPlugin, Disposer,
   MapRules, PresentationListener, PresentationTarget, PresentedSceneInfo, SceneSnapshot, TokenSettings, ViewCamera, ViewInfo,
 } from '@atlas-vtt/api-types';
-import { resolveMeasurementSettings } from '@atlas-vtt/shared/grid';
-import { stockLightingApi } from './stockLighting/stockLighting';
+import { readDragDistance, resolveMeasurementSettings } from '../../packages/atlas-shared/src/index';
+import { atlasMapSize, playerVisibilityApi } from '../../packages/atlas-host/src/index';
 import { onlineSessionStore } from '../app/online/onlineSessionStore';
 import { stockDiceApi } from './stockDice/stockDice';
-import { stockMapRules } from './stockRules';
+import { stockMapRules, stockMovement } from './stockRules';
+import { StockPresets } from './stockPresets';
+import { stockMeasuresApi } from './stockMeasures';
 import { fileMemory, PartyLinks, type LibraryToken } from './stockParty/partyLinks';
+import { partyScenes, SavedSceneTokens } from './stockParty/savedScene';
+import { AtlasHost, loadDeferredLeaves, wakeAtlasForHosting } from '../../packages/atlas-host/src/index';
+import { claimHostWhileHosting } from './hostClaim';
 import { stockLasersApi } from './stockLasers/stockLasers';
 import { stockTokensApi } from './stockTokens/stockTokens';
 import { stockUi } from './stockUi/stockUi';
@@ -107,6 +112,8 @@ interface StockSettings {
   getLocalPlayerViewSettings(): Record<string, unknown>;
   /** What the initiative tracker does as the turn moves on (`movesOnTurn`: players move only on their turn); absent on an Atlas without it. */
   initiativeTurnOptions?(): { movesOnTurn?: unknown };
+  /** Atlas 0.15: when a dragged token shows its distance (`always`, `combat`, `never`); absent on an older Atlas. */
+  getDragDistance?(): unknown;
   /** Whether an experimental feature is switched on (`dynamicLighting`); absent on an Atlas without them. */
   isExperimentalOn?(id: string): unknown;
   onChange(listener: () => void): () => void;
@@ -195,27 +202,29 @@ function snapshotTabId(view: StockView, presented: StockPresentedScene | null): 
 }
 
 /** The loaded background's size in world pixels; 0 × 0 while none is loaded. */
-function mapSize(view: StockView): { width: number; height: number } {
-  const rect = view.renderer?.getMapImage?.()?.worldRect ?? null;
-  if (rect && rect.width > 0 && rect.height > 0) return { width: rect.width, height: rect.height };
-  const sprite = view.renderer?.getBackgroundSprite?.() ?? null;
-  return sprite && !sprite.destroyed && sprite.width > 0 && sprite.height > 0 ? { width: sprite.width, height: sprite.height } : { width: 0, height: 0 };
-}
+const mapSize = (view: StockView): { width: number; height: number } => atlasMapSize(view);
 
-function snapshot(view: StockView, presented: StockPresentedScene | null): SceneSnapshot {
+/**
+ * The view's scene as players are sent it: the floor the view shows. With `level`, that floor of the scene instead
+ * (a cutscene's scene at the level its shot names, whatever floor the GM is on): its tab is the loaded one then, never
+ * held back for the level the GM browses. Its `mapSize` stays the shown floor's image's.
+ */
+function snapshot(view: StockView, presented: StockPresentedScene | null, level?: string): SceneSnapshot {
   const state = view.atlasStore.getState();
+  const viewed = level ?? state.viewedLevel;
   return Object.freeze({
     viewId: view.viewId,
     mapPath: state.mapPath,
     loaded: loaded(state),
-    tabId: snapshotTabId(view, presented),
+    tabId: level === undefined ? snapshotTabId(view, presented) : loadedTabId(view),
     mapSize: Object.freeze(mapSize(view)),
     // A scene of several floors is sent as the one floor shown (Atlas 0.10), never all of them.
-    background: backgroundOfLevel(state.background, state.levels, state.viewedLevel),
+    background: backgroundOfLevel(state.background, state.levels, viewed),
     // How Atlas aligned that floor's map image (the grid's stretch, or the level's own alignment): players draw it so.
-    mapAlignment: effectiveAlignment(state.grid, state.levelAlignments, shownLevel(state.levels, state.viewedLevel)),
+    mapAlignment: effectiveAlignment(state.grid, state.levelAlignments, shownLevel(state.levels, viewed)),
     grid: state.grid,
-    objects: objectsOnLevel(state.objects, state.levels, state.viewedLevel),
+    // Atlas 0.15's rooms are walls among the others: nothing to add for them.
+    objects: objectsOnLevel(state.objects, state.levels, viewed),
     widgets: Object.freeze({ settings: state.widgetSettings, values: state.widgetValues }),
     initiative: state.initiative,
     initiativeTrackerOpen: state.initiativeTrackerOpen,
@@ -242,6 +251,8 @@ function snapshotSlice(view: StockView, presented: StockPresentedScene | null): 
     s.objects.fog, s.widgetSettings, s.widgetValues, s.initiative, s.initiativeTrackerOpen, s.lighting, s.tokenSettings,
     // Walls and lights: Tabletop's 3D board shows players doors opening and lights.
     (s.objects as { walls?: unknown }).walls, (s.objects as { lights?: unknown }).lights,
+    // Atlas 0.14's rooms, whose outline stands as walls.
+    (s.objects as { rooms?: unknown }).rooms,
     // Atlas 0.10's water, lava and acid: map art players are sent.
     (s.objects as { liquids?: unknown }).liquids,
     s.levels, s.viewedLevel, s.levelAlignments];
@@ -260,7 +271,8 @@ function defaultRules(): MapRules {
   return Object.freeze({
     collectionId: null,
     gridDefaults: null,
-    measurement: Object.freeze({ ...resolveMeasurementSettings(undefined, null), coneAngle: 90 }),
+    // Atlas 0.15's settings; the extension API's type is older (it knows no Manhattan rule).
+    measurement: Object.freeze({ ...resolveMeasurementSettings(undefined, null), coneAngle: 90 }) as unknown as MapRules['measurement'],
     resources: Object.freeze([]),
     conditions: Object.freeze([]),
     initiative: Object.freeze({ mode: 'turn-order' as const, roll: '1d20', firstSide: 'players' as const }),
@@ -293,6 +305,8 @@ function settingsView(service: StockSettings): AtlasSettingsView {
       ...Object.fromEntries(PLAYER_VIEW_KEYS.map((key) => [key, key === 'showGrid' ? player[key] !== false : player[key] === true])),
       showDiceRolls: player.showDiceRolls === true,
       movesOnTurn: turnOptions(service).movesOnTurn === true,
+      // Atlas 0.15: when a dragged token shows its distance; players' rulers follow it.
+      dragDistance: readDragDistance(typeof service.getDragDistance === 'function' ? service.getDragDistance() : undefined),
     } as unknown as AtlasSettingsView['playerView'],
   };
 }
@@ -363,6 +377,46 @@ function trackedView(app: App, viewId: string): StockView | null {
   return mapViews(app).find((view) => view.viewId === viewId) ?? null;
 }
 
+/** How long a woken Atlas tab is waited for to become a map view. */
+const WAKE_VIEW_MS = 5_000;
+
+/** Atlas's map views with their map loaded, or soon: loads a deferred Atlas tab (`atlas-host`) and waits for it. */
+async function waitForLoadedView(app: App, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    if (mapViews(app).some((view) => loadedTabId(view) !== null)) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+  }
+}
+
+/**
+ * The map view to present `tabId` of when `viewId` names none: Atlas's tab was deferred (not shown since Obsidian
+ * started, the GM on Tabletop's board). It is loaded, then the view named, else the one holding the tab, else the first.
+ */
+async function wokenView(app: App, viewId: string, tabId: string | undefined): Promise<StockView | null> {
+  if (!(await loadDeferredLeaves(app, ATLAS_VIEW_TYPE))) return null;
+  const deadline = Date.now() + WAKE_VIEW_MS;
+  while (mapViews(app).length === 0 && Date.now() < deadline) await new Promise((resolve) => window.setTimeout(resolve, 50));
+  const views = mapViews(app);
+  return trackedView(app, viewId)
+    ?? (tabId === undefined ? null : views.find((view) => view.tabMetaStore.getState().tabs.some((tab) => tab.id === tabId)) ?? null)
+    ?? views[0] ?? null;
+}
+
+/**
+ * After waking Atlas's tab for hosting: with nothing presented, the view's tab is presented, so players get a scene. A
+ * scene presented before (Atlas keeps it across restarts) stays the presented one, and Atlas's tab is left where it is:
+ * Connect never moves the host on its own. The GM's board brings its map up, or the GM presents from Atlas.
+ */
+async function ensurePresented(app: App, presented: StockPresentedScene): Promise<void> {
+  if (presented.get()) return;
+  const view = activeMapView(app);
+  const tabId = view ? loadedTabId(view) : null;
+  const tab = tabId === null ? undefined : view?.tabMetaStore.getState().tabs.find((entry) => entry.id === tabId);
+  if (tab) presented.set?.({ tabId: tab.id, filePath: tab.filePath });
+}
+
 function presentationApi(app: App, atlas: StockPlugin, presented: StockPresentedScene, disposers: Set<Disposer>): AtlasExtension['presentation'] {
   let counter = 0;
   let presentationId = '';
@@ -393,7 +447,7 @@ function presentationApi(app: App, atlas: StockPlugin, presented: StockPresented
   return Object.freeze({
     current,
     present: async (viewId: string, tabId?: string): Promise<boolean> => {
-      const view = trackedView(app, viewId);
+      const view = trackedView(app, viewId) ?? await wokenView(app, viewId, tabId);
       const target = tabId ?? view?.tabMetaStore.getState().activeTabId ?? null;
       const tab = view?.tabMetaStore.getState().tabs.find((entry) => entry.id === target);
       if (!view || !tab) return false;
@@ -487,9 +541,9 @@ function viewsApi(app: App, presented: StockPresentedScene | null, disposers: Se
       const [first] = mapViews(app);
       return first ? viewInfo(first) : null;
     },
-    snapshot: (viewId: string): SceneSnapshot | null => {
+    snapshot: (viewId: string, level?: string): SceneSnapshot | null => {
       const view = trackedView(app, viewId);
-      return view ? snapshot(view, presented) : null;
+      return view ? snapshot(view, presented, level) : null;
     },
     subscribe: (viewId: string, listener: (snapshot: SceneSnapshot) => void): Disposer => {
       const view = trackedView(app, viewId);
@@ -524,7 +578,12 @@ function viewsApi(app: App, presented: StockPresentedScene | null, disposers: Se
     },
     // The GM's view does show the tab while it loads, as it does on any switch; the presented scene holds meanwhile.
     showTab: (viewId: string, tabId: string): Promise<boolean> => showTab(app, viewId, tabId, disposers),
-  });
+    // Whether the GM works elsewhere than this map view (Tabletop's board): a tab shown only to be read goes back then.
+    workingElsewhere: (viewId: string): boolean => {
+      const recent = app.workspace.getMostRecentLeaf?.()?.view;
+      return !(isStockView(recent) && recent.viewId === viewId);
+    },
+  } as AtlasExtension['views']);
 }
 
 /** How long a tab may take to load before `showTab` gives up. */
@@ -569,12 +628,14 @@ async function showTab(app: App, viewId: string, tabId: string, disposers: Set<D
 }
 
 /** Atlas's library tokens (`AssetService.getTokenAssets`), with whether each is a player character; none where it cannot be read. */
-async function libraryTokens(app: App): Promise<LibraryToken[]> {
+/** Atlas's library tokens; null while no loaded Atlas map view gives its asset service (a deferred tab). */
+async function libraryTokens(app: App): Promise<LibraryToken[] | null> {
   const manager = activeMapView(app)?.serviceManager;
   const getService = isObj(manager) ? manager.getAssetService : undefined;
   const service: unknown = typeof getService === 'function' ? (getService as () => unknown).call(manager) : null;
   const getTokens = isObj(service) ? service.getTokenAssets : undefined;
-  const list: unknown = typeof getTokens === 'function' ? await (getTokens as () => Promise<unknown>).call(service) : [];
+  if (typeof getTokens !== 'function') return null;
+  const list: unknown = await (getTokens as () => Promise<unknown>).call(service);
   if (!Array.isArray(list)) return [];
   return (list as unknown[]).flatMap((asset) => (isObj(asset) && typeof asset.id === 'string' && typeof asset.imagePath === 'string' ? [{ id: asset.id, imagePath: asset.imagePath, playerCharacter: asset.playerCharacter === true }] : []));
 }
@@ -643,6 +704,21 @@ export function stockAtlasApi(app: App, atlasPlugin: StockPlugin): AtlasApi {
       const presented = atlasPlugin.presentedScene as StockPresentedScene;
       const service = atlasPlugin.settingsService as StockSettings;
       disposers.add(watchViews(app, events));
+      // Online play needs Atlas's map view: a tab still deferred since Obsidian started is loaded when hosting starts and
+      // when a player comes in, and Start online session then makes sure a scene is presented.
+      // A hosted session needs Atlas's one view (players are sent its scene): Connect claims it while it hosts, so a
+      // tab Tabletop opened behind a board stays when that board closes.
+      const host = new AtlasHost(app, { pluginId: 'atlas-vtt-connect' });
+      disposers.add(() => host.dispose());
+      disposers.add(claimHostWhileHosting(host, { state: () => onlineSessionStore.getState(), subscribe: (listener) => onlineSessionStore.subscribe(listener) }));
+      disposers.add(wakeAtlasForHosting({
+        state: () => onlineSessionStore.getState(),
+        subscribe: (listener) => onlineSessionStore.subscribe(listener),
+        wake: () => loadDeferredLeaves(app, ATLAS_VIEW_TYPE),
+        hasLoadedView: () => mapViews(app).some((view) => loadedTabId(view) !== null),
+        waitForLoadedView: (ms) => waitForLoadedView(app, ms),
+        ensurePresented: () => ensurePresented(app, presented),
+      }));
       let previous = settingsView(service);
       disposers.add(service.onChange(() => {
         guard('settings', () => {
@@ -695,15 +771,48 @@ export function stockAtlasApi(app: App, atlasPlugin: StockPlugin): AtlasApi {
         });
         return made;
       };
-      // Atlas's player characters and Connect's players: a character given to a player is theirs again on every scene.
+      // Connect's "Controlled by", kept across sessions: a token given to a player is theirs again next session, and a player
+      // character on every scene.
+      // Maps the GM shows players without Atlas's view (the presented one, Tabletop's boards) are read from their file:
+      // after a restart Atlas's tab stays deferred, and a GM on Tabletop's board never shows it.
+      const sceneListeners = new Set<() => void>();
+      const sceneChanged = (): void => { for (const listener of [...sceneListeners]) listener(); };
+      const saved = new SavedSceneTokens(async (path) => {
+        const file = app.vault?.getAbstractFileByPath?.(path);
+        return file instanceof TFile ? app.vault.cachedRead(file) : null;
+      }, sceneChanged);
+      disposers.add(() => saved.dispose());
+      // A board's moves and edits are saved to the file: read again then. (A stand-in vault may hear nothing.)
+      const vault = app.vault as Partial<App['vault']> | undefined;
+      const vaultRefs = typeof vault?.on === 'function' ? [
+        app.vault.on('modify', (file) => saved.changed(file.path)),
+        app.vault.on('delete', (file) => saved.changed(file.path)),
+        app.vault.on('rename', (file, old) => { saved.changed(old); saved.changed(file.path); }),
+      ] : [];
+      disposers.add(() => { for (const ref of vaultRefs) app.vault.offref(ref); });
+      // The game system presets a collection's initiative rules may come from (Atlas 0.21 reads them for players too).
+      const presets = new StockPresets(app);
+      disposers.add(() => presets.dispose());
+      disposers.add(presented.onChange(sceneChanged));
       const party = new PartyLinks({
         session: { state: () => onlineSessionStore.getState(), subscribe: (listener) => onlineSessionStore.subscribe(listener) },
-        tokens: () => {
-          const view = activeMapView(app);
-          const state = view?.atlasStore.getState();
-          return view && state && loaded(state) ? state.objects.tokens : null;
+        scenes: () => {
+          const active = activeMapView(app);
+          const views = [...(active ? [active] : []), ...mapViews(app).filter((view) => view !== active)];
+          // A loaded view's tokens; its map path only once the store holds its active tab's map, so they are that map's, all of them.
+          const live = views.flatMap((view) => {
+            const state = view.atlasStore.getState();
+            return loaded(state) ? [{ mapPath: loadedTabId(view) !== null ? state.mapPath : null, tokens: state.objects.tokens }] : [];
+          });
+          const presentedPath = presented.get()?.filePath;
+          const wanted = [...(presentedPath ? [presentedPath] : []), ...tabletopBoardViews(app).map((board) => board.mapPath)];
+          return partyScenes(live, wanted, (path) => saved.get(path));
         },
-        watchScene: (listener) => watchTokens(app, events, listener),
+        watchScene: (listener) => {
+          sceneListeners.add(listener);
+          const stopTokens = watchTokens(app, events, listener);
+          return () => { sceneListeners.delete(listener); stopTokens(); };
+        },
         library: () => libraryTokens(app),
         memory: fileMemory(async () => `${await folder()}/player-characters.json`, {
           exists: (path) => app.vault.adapter.exists(path),
@@ -734,10 +843,20 @@ export function stockAtlasApi(app: App, atlasPlugin: StockPlugin): AtlasApi {
           forMap: (mapPath: string | null): MapRules => {
             try {
               const views = mapViews(app).map((view) => ({ mapPath: () => view.atlasStore.getState().mapPath, serviceManager: view.serviceManager }));
-              return stockMapRules(views, mapPath, defaultRules());
+              return stockMapRules(views, mapPath, defaultRules(), (id) => presets.initiativeOf(id));
             } catch (error) {
               console.warn('[Atlas VTT Connect] Could not read the rules of a stock Atlas map; using the defaults:', error);
               return defaultRules();
+            }
+          },
+          // Atlas 0.15's movement: what the GM's own drag ruler reads (`stockMovement`). The extension API has none.
+          movementFor: (mapPath: string | null) => {
+            try {
+              const views = mapViews(app).map((view) => ({ mapPath: () => view.atlasStore.getState().mapPath, serviceManager: view.serviceManager }));
+              return stockMovement(views, mapPath);
+            } catch (error) {
+              console.warn('[Atlas VTT Connect] Could not read the movement rules of a stock Atlas map:', error);
+              return null;
             }
           },
         }),
@@ -766,12 +885,25 @@ export function stockAtlasApi(app: App, atlasPlugin: StockPlugin): AtlasApi {
             return () => { disposers.delete(dispose); dispose(); };
           },
         }),
+        // Atlas 0.15's kept measures, written through its own store: where players' templates and spells are kept. The
+        // extension API has no such namespace.
+        measures: stockMeasuresApi({
+          view: (viewId) => trackedView(app, viewId),
+          // What the players of a presented tab see is the presented scene's level, even while the GM browses another floor.
+          playersLevel: (viewId) => {
+            const view = trackedView(app, viewId);
+            if (!view) return undefined;
+            const state = view.atlasStore.getState();
+            const scene = atlasPlugin.presentedScene?.get() ?? null;
+            return shownLevel(state.levels, scene && scene.tabId === loadedTabId(view) ? scene.levelId : state.viewedLevel);
+          },
+        }),
         tokens: stockTokensApi({
           view: (viewId) => trackedView(app, viewId),
           mapSize,
           dynamicLighting: () => dynamicLighting(service, atlasPlugin),
         }),
-        lighting: stockLightingApi({
+        lighting: playerVisibilityApi({
           view: (viewId) => trackedView(app, viewId),
           mapSize,
           dynamicLighting: () => dynamicLighting(service, atlasPlugin),

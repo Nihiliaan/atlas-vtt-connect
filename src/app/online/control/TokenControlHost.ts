@@ -4,7 +4,7 @@
  * (`TokenMoveHandler`, `TokenDragHandler`), O(1) lock/key persistence (`tokenLock.ts`), and
  * player-side token edits (`token-edit`).
  */
-import type { TokenEntity, TokensApi } from '@atlas-vtt/api-types';
+import type { ResourceDefinition, TokenEntity, TokensApi } from '@atlas-vtt/api-types';
 import type { SessionHandler, SessionPlayer } from '../GmSession';
 import type { ControlMessage } from '../protocol';
 import type { SceneSession } from '../scene/sceneSources';
@@ -38,6 +38,10 @@ export interface TokenControlHostOptions {
   movesOnTurn?: () => boolean;
   /** Optional reader for a token's current `lock` on a GM viewId (falls back to `projection.shownSnapshot`). */
   readTokenLock?: (viewId: string, tokenId: string) => TokenPermissionLock | null;
+  /** The resources of a map's collection (`TokenMoveHandler`): who is defeated holds no turn by sides. */
+  resources?: (mapPath: string | null) => readonly ResourceDefinition[];
+  /** Whether a cutscene runs (`TokenMoveHandler`). */
+  cutscene?: { running(): boolean };
 }
 
 /** What the GM reads when this Atlas cannot land players' moves (no `tokens` capability): nobody can drag. */

@@ -4,13 +4,14 @@
  */
 import type { MapSpell, SpellRequest } from '../tools/spells';
 import type { BoardCamera, BoardExtras } from '../scene/boardTypes';
-import type { TokenSheet } from '../tools/sheets';
+import type { TokenSheet } from '../../../../packages/atlas-host/src/sheets/sheets';
 import type { MapTemplate } from '../tools/templates';
 import type { AssetLoader } from '../assets/AssetLoader';
 import type { JoinTarget } from '../joinLink';
 import { mergeDiceLog, ownRolls } from '../page/diceLogModel';
 import type { BoardDiceOffer, PlayerSession, PlayerSessionState, PlayerShareHandler } from '../PlayerSession';
 import { createJoinSession } from '../preview/joinSession';
+import { CutsceneKeeper } from '../scene/cutsceneKeeper';
 import type { SceneCamera } from '../scene/sceneCamera';
 import type { PlayerNativeLighting, PlayerScene } from '../scene/sceneTypes';
 import type { JoinIdentity } from '../sharing/identity/JoinIdentity';
@@ -57,6 +58,8 @@ export interface Joined {
    * an Atlas reload): its sessions retry from the first failure too, for the GM may not be up yet.
    */
   resuming?: boolean;
+  /** The cutscene running now with its revealed scenes; made with the first session. */
+  cutscenes?: CutsceneKeeper;
   ids: JoinIdentity;
 }
 
@@ -81,6 +84,7 @@ export interface FlowHost {
 export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSession {
   const current = (): boolean => host.isCurrent(joined) && joined.session === session;
   const share = host.shareHandler();
+  const cutscenes = joined.cutscenes ??= new CutsceneKeeper(joined.loader, () => host.sink());
   const session: PlayerSession = createJoinSession({
     loader: joined.loader,
     hostId: joined.target.hostId,
@@ -122,7 +126,7 @@ export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSessio
       joined.permissions = permissions;
       host.sink()?.control(tokenIds, sightIds, permissions);
     },
-    onMoveRefused: (tokenId) => { if (current()) host.sink()?.moveRefused(tokenId); },
+    onMoveRefused: (tokenId, reason) => { if (current()) host.sink()?.moveRefused(tokenId, reason); },
     onSceneState: (paused) => {
       if (!current()) return;
       joined.paused = paused;
@@ -184,6 +188,10 @@ export function startJoinedSession(joined: Joined, host: FlowHost): PlayerSessio
       joined.boardCamera = camera;
       host.sink()?.boardCamera?.(camera);
     },
+    onCutscene: (cutscene) => { if (current()) cutscenes.cutscene(cutscene); },
+    onCutsceneScene: (runId, key, scene) => { if (current()) cutscenes.scene(runId, key, scene); },
+    onCutsceneExtras: (runId, key, extras) => { if (current()) cutscenes.extras(runId, key, extras); },
+    onCutsceneCamera: (runId, camera) => { if (current()) cutscenes.camera(runId, camera); },
   });
   return session;
 }
@@ -210,6 +218,7 @@ export function catchUp(sink: OnlineSceneSink, joined: Joined, session: PlayerSe
     () => { if (joined.board !== undefined) sink.boardExtras?.(joined.board); },
     () => { if (joined.boardCamera !== undefined) sink.boardCamera?.(joined.boardCamera); },
     () => sink.images(),
+    () => joined.cutscenes?.replay(sink),
   ];
   for (const step of steps) {
     try {
